@@ -18,7 +18,7 @@ var monochrome := false:
 		monochrome = value
 		if material:
 			get_material().set_shader_parameter("monochrome", value)
-var overlay_color := Color.WHITE:
+var overlay_color := Color(1, 1, 1, 0.5):
 	set(value):
 		overlay_color = value
 		modulate = value
@@ -38,11 +38,16 @@ func _ready() -> void:
 	project.reference_images.append(self)
 	# Make this show behind parent because we want to use _draw() to draw over it
 	show_behind_parent = true
-	overlay_color = Color(1, 1, 1, 0.5)
 	# Apply the silhouette shader
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 	set_material(mat)
+	# Deserialization can run before this node enters the scene tree.
+	# Apply stored properties only after the shader material exists.
+	filter = filter
+	monochrome = monochrome
+	overlay_color = overlay_color
+	color_clamping = color_clamping
 
 
 func change_properties() -> void:
