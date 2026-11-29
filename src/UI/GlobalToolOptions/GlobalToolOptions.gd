@@ -1,5 +1,10 @@
 extends PanelContainer
 
+var _visibility_status: Control
+var _clipping_status: Control
+var _visibility_active := false
+var _clipping_active := false
+
 @onready var grid_container: GridContainer = find_child("GridContainer")
 @onready var horizontal_mirror: BaseButton = grid_container.get_node("Horizontal")
 @onready var vertical_mirror: BaseButton = grid_container.get_node("Vertical")
@@ -23,6 +28,77 @@ func _ready() -> void:
 	diagonal_x_minus_y_mirror.button_pressed = Tools.diagonal_x_minus_y_mirror
 	pixel_perfect.button_pressed = Tools.pixel_perfect
 	alpha_lock.button_pressed = Tools.alpha_locked
+	_setup_temporary_status_icons()
+	_on_resized()
+
+
+## Keep both status indicators together in one grid cell, separated from
+## the existing drawing option buttons. They never modify the project.
+func _setup_temporary_status_icons() -> void:
+	var group := HBoxContainer.new()
+	group.name = "TemporaryFunctionStatus"
+	group.add_theme_constant_override("separation", 4)
+	var separator := VSeparator.new()
+	separator.custom_minimum_size.x = 6
+	group.add_child(separator)
+	_visibility_status = Control.new()
+	_visibility_status.custom_minimum_size = Vector2(26, 32)
+	_visibility_status.mouse_filter = Control.MOUSE_FILTER_PASS
+	group.add_child(_visibility_status)
+	_visibility_status.draw.connect(_draw_visibility_status)
+	_clipping_status = Control.new()
+	_clipping_status.custom_minimum_size = Vector2(26, 32)
+	_clipping_status.mouse_filter = Control.MOUSE_FILTER_PASS
+	group.add_child(_clipping_status)
+	_clipping_status.draw.connect(_draw_clipping_status)
+	grid_container.add_child(group)
+	_update_temporary_status()
+
+
+func _process(_delta: float) -> void:
+	_update_temporary_status()
+
+
+func _update_temporary_status() -> void:
+	if not is_instance_valid(_visibility_status) or not is_instance_valid(_clipping_status):
+		return
+	var project := Global.current_project
+	var visibility_active := false
+	var clipping_active := false
+	if is_instance_valid(project):
+		var has_targets := false
+		var all_hidden := true
+		for layer in project.layers:
+			if layer.visibility_target:
+				has_targets = true
+				if layer.visible:
+					all_hidden = false
+		visibility_active = has_targets and all_hidden
+		clipping_active = project.is_anywhere_clip_masking()
+	if visibility_active != _visibility_active or _visibility_status.tooltip_text.is_empty():
+		_visibility_active = visibility_active
+		_visibility_status.tooltip_text = "一時的非表示：発動中" if visibility_active else "一時的非表示：解除中"
+		_visibility_status.queue_redraw()
+	if clipping_active != _clipping_active or _clipping_status.tooltip_text.is_empty():
+		_clipping_active = clipping_active
+		_clipping_status.tooltip_text = "一時的クリッピング：発動中" if clipping_active else "一時的クリッピング：解除中"
+		_clipping_status.queue_redraw()
+
+
+func _draw_visibility_status() -> void:
+	if _visibility_active:
+		var bounds := Rect2(Vector2(1, 4), _visibility_status.size - Vector2(2, 8))
+		_visibility_status.draw_rect(bounds, Color(1.0, 0.78, 0.22, 0.16))
+		_visibility_status.draw_rect(bounds, Color(1.0, 0.78, 0.22), false, 1.0)
+	LayerButton.draw_visibility_reference_icon(_visibility_status, _visibility_active)
+
+
+func _draw_clipping_status() -> void:
+	if _clipping_active:
+		var bounds := Rect2(Vector2(1, 4), _clipping_status.size - Vector2(2, 8))
+		_clipping_status.draw_rect(bounds, Color(0.34, 0.81, 0.90, 0.16))
+		_clipping_status.draw_rect(bounds, Color(0.34, 0.81, 0.90), false, 1.0)
+	LayerButton.draw_anywhere_clip_reference_icon(_clipping_status, _clipping_active)
 
 
 func reset_options() -> void:
@@ -33,7 +109,7 @@ func reset_options() -> void:
 
 
 func _on_resized() -> void:
-	var column_n := size.x / 36.5
+	var column_n := (size.x - 28.0) / 36.5
 	if column_n < 1:
 		column_n = 1
 	grid_container.columns = column_n
