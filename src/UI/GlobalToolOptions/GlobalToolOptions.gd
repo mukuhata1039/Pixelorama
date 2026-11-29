@@ -2,6 +2,8 @@ extends PanelContainer
 
 var _visibility_status: Button
 var _clipping_status: Button
+var _reference_status: Button
+var _references_visible := true
 var _visibility_active := false
 var _clipping_active := false
 
@@ -32,7 +34,7 @@ func _ready() -> void:
 	_on_resized()
 
 
-## Keep both status indicators together in one grid cell, separated from
+## Keep the status indicators together in one grid cell, separated from
 ## the existing drawing option buttons. Clicking uses the same toggles as shortcuts.
 func _setup_temporary_status_icons() -> void:
 	var group := HBoxContainer.new()
@@ -59,6 +61,15 @@ func _setup_temporary_status_icons() -> void:
 	_clipping_status.pressed.connect(_toggle_temporary_status.bind("_toggle_anywhere_clipping"))
 	group.add_child(_clipping_status)
 	_clipping_status.draw.connect(_draw_clipping_status)
+	_reference_status = Button.new()
+	_reference_status.flat = true
+	_reference_status.focus_mode = Control.FOCUS_NONE
+	_reference_status.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_reference_status.custom_minimum_size = Vector2(26, 32)
+	_reference_status.mouse_filter = Control.MOUSE_FILTER_STOP
+	_reference_status.pressed.connect(_toggle_reference_images)
+	group.add_child(_reference_status)
+	_reference_status.draw.connect(_draw_reference_status)
 	grid_container.add_child(group)
 	_update_temporary_status()
 
@@ -67,6 +78,14 @@ func _toggle_temporary_status(method: String) -> void:
 	if not is_instance_valid(Global.control) or not is_instance_valid(Global.current_project):
 		return
 	Global.control.call(method)
+	_update_temporary_status()
+
+
+func _toggle_reference_images() -> void:
+	# Route through the existing View menu so its checkmark stays synchronized.
+	var menu := Global.control.find_child("TopMenuContainer", true, false)
+	if is_instance_valid(menu) and menu.has_method("view_menu_id_pressed"):
+		menu.call("view_menu_id_pressed", Global.ViewMenu.SHOW_REFERENCE_IMAGES)
 	_update_temporary_status()
 
 
@@ -98,6 +117,11 @@ func _update_temporary_status() -> void:
 		_clipping_active = clipping_active
 		_clipping_status.tooltip_text = "一時的クリッピング：発動中" if clipping_active else "一時的クリッピング：解除中"
 		_clipping_status.queue_redraw()
+	if is_instance_valid(_reference_status):
+		if _references_visible != Global.show_reference_images or _reference_status.tooltip_text.is_empty():
+			_references_visible = Global.show_reference_images
+			_reference_status.tooltip_text = "参照画像：表示中（クリックで非表示）" if _references_visible else "参照画像：非表示（クリックで表示）"
+			_reference_status.queue_redraw()
 
 
 func _draw_visibility_status() -> void:
@@ -116,6 +140,24 @@ func _draw_clipping_status() -> void:
 	LayerButton.draw_anywhere_clip_reference_icon(_clipping_status, _clipping_active)
 
 
+func _draw_reference_status() -> void:
+	var center := _reference_status.size / 2.0
+	var ink := Color(0.55, 0.88, 0.56) if _references_visible else Color(0.53, 0.53, 0.53)
+	if _references_visible:
+		var bounds := Rect2(Vector2(1, 4), _reference_status.size - Vector2(2, 8))
+		_reference_status.draw_rect(bounds, Color(ink, 0.16))
+		_reference_status.draw_rect(bounds, ink, false, 1.0)
+	_reference_status.draw_rect(Rect2(center + Vector2(-7, -6), Vector2(14, 12)), ink, false, 1.5)
+	_reference_status.draw_circle(center + Vector2(3, -2), 1.5, ink)
+	_reference_status.draw_polyline(PackedVector2Array([
+		center + Vector2(-6, 4), center + Vector2(-2, -1),
+		center + Vector2(1, 3), center + Vector2(3, 1), center + Vector2(6, 4)
+	]), ink, 1.5)
+	if not _references_visible:
+		_reference_status.draw_line(center + Vector2(-8, 8), center + Vector2(8, -8), Color(0.18, 0.18, 0.18), 3.0)
+		_reference_status.draw_line(center + Vector2(-8, 8), center + Vector2(8, -8), ink, 1.5)
+
+
 func reset_options() -> void:
 	horizontal_mirror.button_pressed = false
 	vertical_mirror.button_pressed = false
@@ -124,7 +166,7 @@ func reset_options() -> void:
 
 
 func _on_resized() -> void:
-	var column_n := (size.x - 28.0) / 36.5
+	var column_n := (size.x - 58.0) / 36.5
 	if column_n < 1:
 		column_n = 1
 	grid_container.columns = column_n
