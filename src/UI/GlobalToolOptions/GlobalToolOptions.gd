@@ -1,7 +1,7 @@
 extends PanelContainer
 
-var _visibility_status: Control
-var _clipping_status: Control
+var _visibility_status: Button
+var _clipping_status: Button
 var _visibility_active := false
 var _clipping_active := false
 
@@ -33,7 +33,7 @@ func _ready() -> void:
 
 
 ## Keep both status indicators together in one grid cell, separated from
-## the existing drawing option buttons. They never modify the project.
+## the existing drawing option buttons. Clicking uses the same toggles as shortcuts.
 func _setup_temporary_status_icons() -> void:
 	var group := HBoxContainer.new()
 	group.name = "TemporaryFunctionStatus"
@@ -41,17 +41,32 @@ func _setup_temporary_status_icons() -> void:
 	var separator := VSeparator.new()
 	separator.custom_minimum_size.x = 6
 	group.add_child(separator)
-	_visibility_status = Control.new()
+	_visibility_status = Button.new()
+	_visibility_status.flat = true
+	_visibility_status.focus_mode = Control.FOCUS_NONE
+	_visibility_status.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_visibility_status.custom_minimum_size = Vector2(26, 32)
-	_visibility_status.mouse_filter = Control.MOUSE_FILTER_PASS
+	_visibility_status.mouse_filter = Control.MOUSE_FILTER_STOP
+	_visibility_status.pressed.connect(_toggle_temporary_status.bind("_toggle_target_layer_visibility"))
 	group.add_child(_visibility_status)
 	_visibility_status.draw.connect(_draw_visibility_status)
-	_clipping_status = Control.new()
+	_clipping_status = Button.new()
+	_clipping_status.flat = true
+	_clipping_status.focus_mode = Control.FOCUS_NONE
+	_clipping_status.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_clipping_status.custom_minimum_size = Vector2(26, 32)
-	_clipping_status.mouse_filter = Control.MOUSE_FILTER_PASS
+	_clipping_status.mouse_filter = Control.MOUSE_FILTER_STOP
+	_clipping_status.pressed.connect(_toggle_temporary_status.bind("_toggle_anywhere_clipping"))
 	group.add_child(_clipping_status)
 	_clipping_status.draw.connect(_draw_clipping_status)
 	grid_container.add_child(group)
+	_update_temporary_status()
+
+
+func _toggle_temporary_status(method: String) -> void:
+	if not is_instance_valid(Global.control) or not is_instance_valid(Global.current_project):
+		return
+	Global.control.call(method)
 	_update_temporary_status()
 
 
