@@ -29,6 +29,7 @@ func _update_properties() -> void:
 	$Options/Position/Y.max_value = ri.project.size.y
 	$Options/Scale.value = ri.scale.x * 100
 	$Options/Rotation.value = ri.rotation_degrees
+	$Options/BehindLayers.set_pressed_no_signal(ri.behind_layers)
 	# Color
 	$Options/Filter.button_pressed = ri.filter
 	$Options/Monochrome.button_pressed = ri.monochrome
@@ -52,6 +53,7 @@ func _reset_properties() -> void:
 	$Options/Position/Y.max_value = 0.0
 	$Options/Scale.value = 0.0
 	$Options/Rotation.value = 0.0
+	$Options/BehindLayers.set_pressed_no_signal(false)
 	# Color
 	$Options/Filter.button_pressed = false
 	$Options/Monochrome.button_pressed = false
@@ -61,6 +63,20 @@ func _reset_properties() -> void:
 	_ignore_spinbox_changes = false
 	# Fore update the "gizmo" drawing
 	references_container.queue_redraw()
+
+
+func _on_behind_layers_toggled(pressed: bool) -> void:
+	if _ignore_spinbox_changes:
+		return
+	var ri: ReferenceImage = Global.current_project.get_current_reference_image()
+	if not is_instance_valid(ri):
+		return
+	if not timer.is_stopped():
+		timer.stop()
+		references_container.commit_undo("Reference Image Changed", undo_data)
+	var old_data: Dictionary = references_container.get_undo_data()
+	ri.behind_layers = pressed
+	references_container.commit_undo("Reference Image Changed", old_data)
 
 
 func _on_Monochrome_toggled(pressed: bool) -> void:

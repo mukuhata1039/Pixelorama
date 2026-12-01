@@ -316,6 +316,16 @@ min_value = -180.0
 max_value = 180.0
 step = 0.01
 
+[node name="BehindLayersLabel" type="Label" parent="ScrollContainer/Container/ReferenceEdit/Options"]
+layout_mode = 2
+text = "最背面に表示"
+
+[node name="BehindLayers" type="CheckButton" parent="ScrollContainer/Container/ReferenceEdit/Options"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Enabled"
+tooltip_text = "Display this reference image behind all drawing layers"
+
 [node name="ColorLabel" type="Label" parent="ScrollContainer/Container/ReferenceEdit/Options" unique_id=308576516]
 layout_mode = 2
 text = "Color options"
@@ -403,6 +413,7 @@ color = Color(0, 0.741176, 1, 0.501961)
 [connection signal="value_changed" from="ScrollContainer/Container/ReferenceEdit/Options/Position/Y" to="ScrollContainer/Container/ReferenceEdit" method="_on_Y_value_changed"]
 [connection signal="value_changed" from="ScrollContainer/Container/ReferenceEdit/Options/Scale" to="ScrollContainer/Container/ReferenceEdit" method="_on_Scale_value_changed"]
 [connection signal="value_changed" from="ScrollContainer/Container/ReferenceEdit/Options/Rotation" to="ScrollContainer/Container/ReferenceEdit" method="_on_Rotation_value_changed"]
+[connection signal="toggled" from="ScrollContainer/Container/ReferenceEdit/Options/BehindLayers" to="ScrollContainer/Container/ReferenceEdit" method="_on_behind_layers_toggled"]
 [connection signal="toggled" from="ScrollContainer/Container/ReferenceEdit/Options/Filter" to="ScrollContainer/Container/ReferenceEdit" method="_on_Filter_toggled"]
 [connection signal="toggled" from="ScrollContainer/Container/ReferenceEdit/Options/Monochrome" to="ScrollContainer/Container/ReferenceEdit" method="_on_Monochrome_toggled"]
 [connection signal="color_changed" from="ScrollContainer/Container/ReferenceEdit/Options/Overlay" to="ScrollContainer/Container/ReferenceEdit" method="_on_Overlay_color_changed"]

@@ -274,6 +274,7 @@ func get_undo_data() -> Dictionary:
 	data["scale"] = ri.scale
 	data["rotation"] = ri.rotation
 	data["overlay_color"] = ri.overlay_color
+	data["behind_layers"] = ri.behind_layers
 	data["filter"] = ri.filter
 	data["monochrome"] = ri.monochrome
 	data["color_clamping"] = ri.color_clamping

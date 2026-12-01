@@ -6,6 +6,11 @@ signal properties_changed
 
 var project := Global.current_project
 var shader := load("res://src/Shaders/ReferenceImageShader.gdshader")
+var behind_layers := false:
+	set(value):
+		behind_layers = value
+		# Keep reference nodes in their original container for editing and ordering.
+		z_index = -1 if value else 0
 var filter := false:
 	set(value):
 		filter = value
@@ -44,6 +49,7 @@ func _ready() -> void:
 	set_material(mat)
 	# Deserialization can run before this node enters the scene tree.
 	# Apply stored properties only after the shader material exists.
+	behind_layers = behind_layers
 	filter = filter
 	monochrome = monochrome
 	overlay_color = overlay_color
@@ -86,6 +92,7 @@ func serialize() -> Dictionary:
 		"overlay_color_g": overlay_color.g,
 		"overlay_color_b": overlay_color.b,
 		"overlay_color_a": overlay_color.a,
+		"behind_layers": behind_layers,
 		"filter": filter,
 		"monochrome": monochrome,
 		"color_clamping": color_clamping,
@@ -112,6 +119,7 @@ func deserialize(d: Dictionary) -> void:
 		overlay_color.b = d["overlay_color_b"]
 	if d.has("overlay_color_a"):
 		overlay_color.a = d["overlay_color_a"]
+	behind_layers = bool(d.get("behind_layers", false))
 	if d.has("filter"):
 		filter = d["filter"]
 	if d.has("monochrome"):
