@@ -94,12 +94,7 @@ func _toggle_temporary_status(method: String) -> void:
 
 
 func _toggle_clip_inversion() -> void:
-	var project := Global.current_project
-	if not is_instance_valid(project):
-		return
-	Global.transform_content_confirmed.emit()
-	project.anywhere_clip_inverted = not project.anywhere_clip_inverted
-	_update_temporary_status()
+	_toggle_temporary_status("_toggle_anywhere_clip_inversion")
 
 
 func _toggle_reference_images() -> void:

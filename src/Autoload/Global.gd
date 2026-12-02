@@ -964,6 +964,8 @@ func _initialize_keychain() -> void:
 		duplicate_key.keycode = KEY_D
 		duplicate_key.shift_pressed = true
 		InputMap.action_add_event(&"duplicate_selected_frames", duplicate_key)
+	if not InputMap.has_action(&"anywhere_clip_invert"):
+		InputMap.add_action(&"anywhere_clip_invert")
 	Keychain.config_file = config_cache
 	Keychain.actions = {
 		&"new_file": Keychain.InputAction.new("", "File menu", true),
@@ -1107,6 +1109,7 @@ func _initialize_keychain() -> void:
 		&"anywhere_clip_hold": Keychain.InputAction.new(
 			"Anywhere clipping (toggle)", "Timeline"
 		),
+		&"anywhere_clip_invert": Keychain.InputAction.new("一時的クリッピングの反転", "Timeline"),
 		&"layer_lock": Keychain.InputAction.new("", "Timeline"),
 		&"new_palette": Keychain.InputAction.new("", "Palettes"),
 		&"edit_palette": Keychain.InputAction.new("", "Palettes"),

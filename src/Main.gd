@@ -423,6 +423,8 @@ func _input(event: InputEvent) -> void:
 			_toggle_target_layer_visibility()
 		elif event.is_action_pressed(&"target_layer_visibility_hold"):
 			_start_target_visibility_hold(event)
+		elif event.is_action_pressed(&"anywhere_clip_invert", false, true):
+			_toggle_anywhere_clip_inversion()
 		elif event.is_action_pressed(&"anywhere_clip_hold") and not (
 			event is InputEventKey and event.echo
 		):
@@ -581,6 +583,14 @@ func _toggle_anywhere_clipping() -> void:
 	_anywhere_clip_toggle_project = project
 	project.anywhere_clip_active = true
 	project.invalidate_anywhere_clip_mask()
+
+
+func _toggle_anywhere_clip_inversion() -> void:
+	var project := Global.current_project
+	if not is_instance_valid(project):
+		return
+	Global.transform_content_confirmed.emit()
+	project.anywhere_clip_inverted = not project.anywhere_clip_inverted
 
 
 func stop_anywhere_clipping() -> void:
