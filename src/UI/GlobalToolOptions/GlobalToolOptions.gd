@@ -2,6 +2,8 @@ extends PanelContainer
 
 var _visibility_status: Button
 var _clipping_status: Button
+var _clip_invert_status: Button
+var _clip_inverted := false
 var _reference_status: Button
 var _references_visible := true
 var _visibility_active := false
@@ -61,6 +63,16 @@ func _setup_temporary_status_icons() -> void:
 	_clipping_status.pressed.connect(_toggle_temporary_status.bind("_toggle_anywhere_clipping"))
 	group.add_child(_clipping_status)
 	_clipping_status.draw.connect(_draw_clipping_status)
+	_clip_invert_status = Button.new()
+	_clip_invert_status.name = "InvertAnywhereClipping"
+	_clip_invert_status.flat = true
+	_clip_invert_status.focus_mode = Control.FOCUS_NONE
+	_clip_invert_status.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_clip_invert_status.custom_minimum_size = Vector2(26, 32)
+	_clip_invert_status.mouse_filter = Control.MOUSE_FILTER_STOP
+	_clip_invert_status.pressed.connect(_toggle_clip_inversion)
+	group.add_child(_clip_invert_status)
+	_clip_invert_status.draw.connect(_draw_clip_inversion_status)
 	_reference_status = Button.new()
 	_reference_status.flat = true
 	_reference_status.focus_mode = Control.FOCUS_NONE
@@ -78,6 +90,15 @@ func _toggle_temporary_status(method: String) -> void:
 	if not is_instance_valid(Global.control) or not is_instance_valid(Global.current_project):
 		return
 	Global.control.call(method)
+	_update_temporary_status()
+
+
+func _toggle_clip_inversion() -> void:
+	var project := Global.current_project
+	if not is_instance_valid(project):
+		return
+	Global.transform_content_confirmed.emit()
+	project.anywhere_clip_inverted = not project.anywhere_clip_inverted
 	_update_temporary_status()
 
 
@@ -117,6 +138,12 @@ func _update_temporary_status() -> void:
 		_clipping_active = clipping_active
 		_clipping_status.tooltip_text = "一時的クリッピング：発動中" if clipping_active else "一時的クリッピング：解除中"
 		_clipping_status.queue_redraw()
+	if is_instance_valid(_clip_invert_status):
+		var inverted := is_instance_valid(project) and project.anywhere_clip_inverted
+		if inverted != _clip_inverted or _clip_invert_status.tooltip_text.is_empty():
+			_clip_inverted = inverted
+			_clip_invert_status.tooltip_text = "一時的クリッピング：反転（外側に描画）" if inverted else "一時的クリッピング：通常（内側に描画）"
+			_clip_invert_status.queue_redraw()
 	if is_instance_valid(_reference_status):
 		if _references_visible != Global.show_reference_images or _reference_status.tooltip_text.is_empty():
 			_references_visible = Global.show_reference_images
@@ -138,6 +165,21 @@ func _draw_clipping_status() -> void:
 		_clipping_status.draw_rect(bounds, Color(0.34, 0.81, 0.90, 0.16))
 		_clipping_status.draw_rect(bounds, Color(0.34, 0.81, 0.90), false, 1.0)
 	LayerButton.draw_anywhere_clip_reference_icon(_clipping_status, _clipping_active)
+
+
+func _draw_clip_inversion_status() -> void:
+	var center := _clip_invert_status.size / 2.0
+	var ink := Color(0.34, 0.81, 0.90) if _clip_inverted else Color(0.53, 0.53, 0.53)
+	if _clip_inverted:
+		var bounds := Rect2(Vector2(1, 4), _clip_invert_status.size - Vector2(2, 8))
+		_clip_invert_status.draw_rect(bounds, Color(ink, 0.16))
+		_clip_invert_status.draw_rect(bounds, ink, false, 1.0)
+	var outer := Rect2(center - Vector2(7, 7), Vector2(14, 14))
+	_clip_invert_status.draw_rect(outer, ink, false, 1.0)
+	_clip_invert_status.draw_rect(Rect2(center - Vector2(4, 4), Vector2(8, 8)), ink, not _clip_inverted, 1.0)
+	if _clip_inverted:
+		for offset in [Vector2(-6, -6), Vector2(5, -6), Vector2(-6, 5), Vector2(5, 5)]:
+			_clip_invert_status.draw_rect(Rect2(center + offset, Vector2(2, 2)), ink)
 
 
 func _draw_reference_status() -> void:
@@ -166,7 +208,7 @@ func reset_options() -> void:
 
 
 func _on_resized() -> void:
-	var column_n := (size.x - 58.0) / 36.5
+	var column_n := (size.x - 88.0) / 36.5
 	if column_n < 1:
 		column_n = 1
 	grid_container.columns = column_n

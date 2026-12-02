@@ -60,6 +60,12 @@ var current_layer := 0
 var selected_cels := [[0, 0]]  ## Array of Arrays of 2 integers (frame & layer)
 ## Transient toggle-only drawing restriction. Never saved in .pxo.
 var anywhere_clip_active := false
+var anywhere_clip_inverted := false:
+	set(value):
+		if anywhere_clip_inverted == value:
+			return
+		anywhere_clip_inverted = value
+		invalidate_anywhere_clip_mask()
 var _anywhere_clip_raster: Image
 var _anywhere_clip_frame := -1
 var _anywhere_clip_layer := -1
@@ -785,6 +791,9 @@ func get_anywhere_clip_raster_mask() -> Image:
 	# Image.get_pixelv/set_pixelv calls on large animation canvases.
 	var mask_data := PackedByteArray()
 	mask_data.resize(size.x * size.y * 4)
+	# Inverted mode starts with every pixel allowed, then removes the union.
+	if anywhere_clip_inverted:
+		mask_data.fill(255)
 	var canvas_bounds := Rect2i(Vector2i.ZERO, size)
 	var frame := frames[current_frame]
 	for reference in references:
@@ -827,7 +836,7 @@ func get_anywhere_clip_raster_mask() -> Image:
 			var to_row := y * size.x * 4
 			for x in range(region.position.x, region.end.x):
 				if source_data[from_row + (x - source_offset.x) * 4 + 3] > 0:
-					mask_data[to_row + x * 4 + 3] = 255
+					mask_data[to_row + x * 4 + 3] = 0 if anywhere_clip_inverted else 255
 	var mask := Image.create_from_data(
 		size.x, size.y, false, Image.FORMAT_RGBA8, mask_data
 	)
