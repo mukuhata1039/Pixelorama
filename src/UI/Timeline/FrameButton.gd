@@ -7,21 +7,7 @@ enum { PROPERTIES, REMOVE, CLONE, MOVE_LEFT, MOVE_RIGHT, NEW_TAG, IMPORT_TAG, RE
 const COMPACT_FONT_SIZE := 11
 const COMPACT_HORIZONTAL_TEXT_MARGIN := 1.0
 const COMPACT_STYLEBOX_NAMES := [&"normal", &"hover", &"pressed"]
-const MARKER_FONT_COLORS := [
-	&"font_color", &"font_hover_color", &"font_pressed_color", &"font_hover_pressed_color"
-]
-const MARKER_TEXT_COLOR := Color("19232d")
-const MARKER_COLORS := [
-	Color("e9a83b"), Color("4fa6d8"), Color("64b989"), Color("be83d8"),
-	Color("e07980"), Color("d5c153"), Color("d88f59"), Color("9296a5")
-]
-const MARKER_COLOR_NAMES := [
-	"Yellow", "Blue", "Green", "Purple", "Red", "Lime", "Orange", "Gray"
-]
-static var _marker_icons: Array[Texture2D] = []
-
 var frame := 0
-var _marker_color_menu: PopupMenu
 const HEADER_DRAG_BORDER := 5.0
 var _drag_started_on_selected_border := false
 
@@ -62,168 +48,6 @@ func apply_compact_layout(enabled: bool) -> void:
 	else:
 		remove_theme_font_size_override(&"font_size")
 		alignment = HORIZONTAL_ALIGNMENT_RIGHT if frame >= 99 else HORIZONTAL_ALIGNMENT_CENTER
-	# Marker colors affect only the frame-number background; never the cels.
-	for font_color_name: StringName in MARKER_FONT_COLORS:
-		remove_theme_color_override(font_color_name)
-	var marker := get_marker_color()
-	if marker.a > 0.0:
-		for style_name: StringName in COMPACT_STYLEBOX_NAMES:
-			var stylebox := get_theme_stylebox(style_name).duplicate() as StyleBox
-			if stylebox is StyleBoxFlat:
-				var background := marker.lightened(0.08) if style_name == &"hover" else marker
-				(stylebox as StyleBoxFlat).bg_color = background
-				add_theme_stylebox_override(style_name, stylebox)
-		for font_color_name: StringName in MARKER_FONT_COLORS:
-			add_theme_color_override(font_color_name, MARKER_TEXT_COLOR if marker.get_luminance() > 0.36 else Color.WHITE)
-
-
-func get_marker_color() -> Color:
-	var project := Global.current_project
-	if project == null or frame < 0 or frame >= project.frames.size():
-		return Color.TRANSPARENT
-	return project.frames[frame].get_marker_color()
-
-
-const PALETTE_PATH := "user://frame_marker_palette.cfg"
-static var _palette: Array[Color] = []
-
-
-func _load_marker_palette() -> void:
-	if not _palette.is_empty():
-		return
-	var config := ConfigFile.new()
-	config.load(PALETTE_PATH)
-	for i in MARKER_COLORS.size():
-		var value: Variant = config.get_value("colors", str(i), MARKER_COLORS[i])
-		_palette.append(value if value is Color else MARKER_COLORS[i])
-
-
-func _ensure_marker_color_menu() -> void:
-	_load_marker_palette()
-	if not is_instance_valid(_marker_color_menu):
-		_marker_color_menu = PopupMenu.new()
-		_marker_color_menu.name = "MarkerColors"
-		popup_menu.add_child(_marker_color_menu)
-		popup_menu.add_separator()
-		popup_menu.add_submenu_node_item(tr("Marker Color"), _marker_color_menu)
-		_marker_color_menu.id_pressed.connect(_on_marker_color_chosen)
-	_marker_color_menu.clear()
-	for i in _palette.size():
-		var image := Image.create(12, 12, false, Image.FORMAT_RGBA8)
-		image.fill(_palette[i])
-		_marker_color_menu.add_icon_radio_check_item(
-			ImageTexture.create_from_image(image), "%d: #%s" % [i + 1, _palette[i].to_html(false)], i
-		)
-	_marker_color_menu.add_separator()
-	_marker_color_menu.add_radio_check_item(tr("Clear Marker Color"), 8)
-	_marker_color_menu.add_item("任意の色…", 9)
-	_marker_color_menu.add_separator()
-	_marker_color_menu.add_item("登録8色を編集…", 10)
-
-
-func _update_marker_menu_checks() -> void:
-	var indices := _get_frame_indices()
-	var project := Global.current_project
-	var current := project.frames[indices[0]].get_marker_color()
-	var mixed := false
-	for f in indices:
-		if project.frames[f].get_marker_color().to_html() != current.to_html():
-			mixed = true
-			break
-	for i in _palette.size():
-		_marker_color_menu.set_item_checked(i, not mixed and current.a > 0 and current.to_html(false) == _palette[i].to_html(false))
-	_marker_color_menu.set_item_checked(_marker_color_menu.get_item_index(8), not mixed and current.a == 0)
-
-
-func _on_marker_color_chosen(id: int) -> void:
-	var project := Global.current_project
-	var indices := _get_frame_indices()
-	if id == 10:
-		_edit_marker_palette()
-	elif id == 9:
-		var dialog := ConfirmationDialog.new()
-		dialog.title = "フレーム番号の色"
-		var picker := ColorPicker.new()
-		picker.edit_alpha = false
-		var current := get_marker_color()
-		picker.color = current if current.a > 0 else Color.WHITE
-		dialog.add_child(picker)
-		Global.control.add_child(dialog)
-		dialog.confirmed.connect(func():
-			if Global.current_project == project:
-				_apply_marker_color(project, indices, picker.color.to_html(false))
-			dialog.queue_free()
-		)
-		dialog.canceled.connect(dialog.queue_free)
-		dialog.popup_centered()
-	elif id == 8:
-		_apply_marker_color(project, indices, "")
-	elif id >= 0 and id < _palette.size():
-		_apply_marker_color(project, indices, _palette[id].to_html(false))
-
-
-func _edit_marker_palette() -> void:
-	var dialog := ConfirmationDialog.new()
-	dialog.title = "登録8色を編集"
-	var grid := GridContainer.new()
-	grid.columns = 2
-	var pickers: Array[ColorPickerButton] = []
-	for i in _palette.size():
-		var label := Label.new()
-		label.text = str(i + 1)
-		grid.add_child(label)
-		var picker := ColorPickerButton.new()
-		picker.edit_alpha = false
-		picker.color = _palette[i]
-		picker.custom_minimum_size.x = 180
-		grid.add_child(picker)
-		pickers.append(picker)
-	var reset := Button.new()
-	reset.text = "初期色に戻す"
-	grid.add_child(reset)
-	reset.pressed.connect(func():
-		for i in pickers.size():
-			pickers[i].color = MARKER_COLORS[i]
-	)
-	dialog.add_child(grid)
-	Global.control.add_child(dialog)
-	dialog.confirmed.connect(func():
-		var config := ConfigFile.new()
-		for i in pickers.size():
-			_palette[i] = Color.html(pickers[i].color.to_html(false))
-			config.set_value("colors", str(i), _palette[i])
-		config.save(PALETTE_PATH)
-		dialog.queue_free()
-	)
-	dialog.canceled.connect(dialog.queue_free)
-	dialog.popup_centered()
-
-
-func _apply_marker_color(project: Project, indices: PackedInt32Array, custom_color: String) -> void:
-	var changed_indices := PackedInt32Array()
-	for f in indices:
-		if f < project.frames.size():
-			var old := project.frames[f].get_marker_color()
-			if (custom_color.is_empty() and old.a > 0) or (not custom_color.is_empty() and (old.a == 0 or old.to_html(false) != custom_color)):
-				changed_indices.append(f)
-	if changed_indices.is_empty():
-		return
-	project.undo_redo.create_action("Set Frame Marker Color")
-	for f in changed_indices:
-		var frame_class: Frame = project.frames[f]
-		project.undo_redo.add_do_property(frame_class, "custom_marker_color", custom_color)
-		project.undo_redo.add_undo_property(frame_class, "custom_marker_color", frame_class.custom_marker_color)
-		project.undo_redo.add_do_property(frame_class, "marker_color", -1)
-		project.undo_redo.add_undo_property(frame_class, "marker_color", frame_class.marker_color)
-	project.undo_redo.add_do_method(
-		Global.animation_timeline.refresh_frame_marker_buttons.bind(project, changed_indices)
-	)
-	project.undo_redo.add_undo_method(
-		Global.animation_timeline.refresh_frame_marker_buttons.bind(project, changed_indices)
-	)
-	project.undo_redo.add_do_method(Global.undo_or_redo.bind(false, -1, -1, project))
-	project.undo_redo.add_undo_method(Global.undo_or_redo.bind(true, -1, -1, project))
-	project.undo_redo.commit_action()
 
 
 func _update_tooltip() -> void:
@@ -234,12 +58,6 @@ func _update_tooltip() -> void:
 	if "." in duration_str:  # If its a decimal value
 		duration_str = "%.2f" % duration_sec  # Up to 2 decimal places
 	tooltip_text = "%s: %sx (%s sec)" % [tr("Duration"), str(duration), duration_str]
-	if not frame_class.custom_marker_color.is_empty():
-		tooltip_text += "\n%s: #%s" % [tr("Marker Color"), frame_class.custom_marker_color]
-	elif frame_class.marker_color >= 0 and frame_class.marker_color < MARKER_COLORS.size():
-		tooltip_text += "\n%s: %s" % [
-			tr("Marker Color"), tr(MARKER_COLOR_NAMES[frame_class.marker_color])
-		]
 
 
 func _button_pressed() -> void:
@@ -282,8 +100,6 @@ func _button_pressed() -> void:
 			if frame < Global.current_project.frames.size() - 1:
 				popup_menu.set_item_disabled(MOVE_RIGHT, false)
 		popup_menu.set_item_text(REVERSE, "反転")
-		_ensure_marker_color_menu()
-		_update_marker_menu_checks()
 		popup_menu.popup_on_parent(Rect2(get_global_mouse_position(), Vector2.ONE))
 		button_pressed = !button_pressed
 	elif Input.is_action_just_released("middle_mouse"):

@@ -8,6 +8,12 @@ const CEL_DRAG_BORDER := 5.0
 const ACTIVE_GUIDE_COLOR := Color("688ea4")
 const RANGE_OUTLINE_COLOR := Color("d1c275")
 
+const MARKER_COLORS := [
+	Color("e9a83b"), Color("4fa6d8"), Color("64b989"), Color("be83d8"),
+	Color("e07980"), Color("d5c153"), Color("d88f59"), Color("9296a5")
+]
+var _marker_color_menu: PopupMenu
+
 var frame := 0
 var layer := 0
 var cel: BaseCel
@@ -37,6 +43,10 @@ func _ready() -> void:
 	_dim_checker()
 	cel.texture_changed.connect(_dim_checker)
 	z_index_indicator.visible = cel.z_index != 0
+	ui_color_rect.offset_left = 2
+	ui_color_rect.offset_top = 2
+	ui_color_rect.offset_right = -2
+	ui_color_rect.offset_bottom = -2
 	ui_color_rect.color = cel.ui_color
 	cel.z_index_changed.connect(func(): z_index_indicator.visible = cel.z_index != 0)
 	cel.ui_color_changed.connect(func(): ui_color_rect.color = cel.ui_color)
@@ -61,7 +71,7 @@ func _ready() -> void:
 		popup_menu.add_item("Link cels to", MenuOptions.LINK)
 		popup_menu.add_item("Unlink cels", MenuOptions.UNLINK)
 		_set_menu_shortcut(&"clone_cel", popup_menu, "Clone Cel", MenuOptions.CLONE_CEL, true)
-		popup_menu.add_item("同じ色のフレームに全コピー", MenuOptions.COPY_SAME_MARKER)
+		popup_menu.add_item("同じ色のセルに全コピー", MenuOptions.COPY_SAME_MARKER)
 	elif cel is GroupCel:
 		transparent_checker.visible = false
 
@@ -357,6 +367,8 @@ func _on_CelButton_pressed() -> void:
 			release_focus()
 
 	elif Input.is_action_just_released("right_mouse"):
+		_ensure_marker_color_menu()
+		_update_marker_menu_checks()
 		var marker_item := popup_menu.get_item_index(MenuOptions.COPY_SAME_MARKER)
 		if marker_item >= 0:
 			popup_menu.set_item_disabled(marker_item, _same_marker_plan()["copies"].is_empty())
@@ -473,12 +485,147 @@ func _on_PopupMenu_id_pressed(id: int) -> void:
 
 ## One source per RGB marker and layer. The right-clicked cel wins its own group.
 ## Other ambiguous groups are rejected before changing any cel.
+const PALETTE_PATH := "user://frame_marker_palette.cfg"
+static var _palette: Array[Color] = []
+
+
+func _load_marker_palette() -> void:
+	if not _palette.is_empty():
+		return
+	var config := ConfigFile.new()
+	config.load(PALETTE_PATH)
+	for i in MARKER_COLORS.size():
+		var value: Variant = config.get_value("colors", str(i), MARKER_COLORS[i])
+		_palette.append(value if value is Color else MARKER_COLORS[i])
+
+
+func _ensure_marker_color_menu() -> void:
+	_load_marker_palette()
+	if not is_instance_valid(_marker_color_menu):
+		_marker_color_menu = PopupMenu.new()
+		_marker_color_menu.name = "MarkerColors"
+		popup_menu.add_child(_marker_color_menu)
+		popup_menu.add_separator()
+		popup_menu.add_submenu_node_item("セルの色", _marker_color_menu)
+		_marker_color_menu.id_pressed.connect(_on_marker_color_chosen)
+	_marker_color_menu.clear()
+	for i in _palette.size():
+		var image := Image.create(12, 12, false, Image.FORMAT_RGBA8)
+		image.fill(_palette[i])
+		_marker_color_menu.add_icon_radio_check_item(
+			ImageTexture.create_from_image(image), "%d: #%s" % [i + 1, _palette[i].to_html(false)], i
+		)
+	_marker_color_menu.add_separator()
+	_marker_color_menu.add_radio_check_item("色を解除", 8)
+	_marker_color_menu.add_item("任意の色…", 9)
+	_marker_color_menu.add_separator()
+	_marker_color_menu.add_item("登録8色を編集…", 10)
+
+
+func _update_marker_menu_checks() -> void:
+	var indices := _get_cel_indices()
+	var project := Global.current_project
+	var current := project.frames[indices[0][0]].cels[indices[0][1]].ui_color
+	var mixed := false
+	for coord in indices:
+		if project.frames[coord[0]].cels[coord[1]].ui_color.to_html() != current.to_html():
+			mixed = true
+			break
+	for i in _palette.size():
+		_marker_color_menu.set_item_checked(i, not mixed and current.a > 0 and current.to_html(false) == _palette[i].to_html(false))
+	_marker_color_menu.set_item_checked(_marker_color_menu.get_item_index(8), not mixed and current.a == 0)
+
+
+func _on_marker_color_chosen(id: int) -> void:
+	var project := Global.current_project
+	var indices := _get_frame_indices()
+	if id == 10:
+		_edit_marker_palette()
+	elif id == 9:
+		var dialog := ConfirmationDialog.new()
+		dialog.title = "セルの色"
+		var picker := ColorPicker.new()
+		picker.edit_alpha = false
+		var current := cel.ui_color
+		picker.color = current if current.a > 0 else Color.WHITE
+		dialog.add_child(picker)
+		Global.control.add_child(dialog)
+		dialog.confirmed.connect(func():
+			if Global.current_project == project:
+				_apply_marker_color(project, indices, picker.color.to_html(false))
+			dialog.queue_free()
+		)
+		dialog.canceled.connect(dialog.queue_free)
+		dialog.popup_centered()
+	elif id == 8:
+		_apply_marker_color(project, indices, "")
+	elif id >= 0 and id < _palette.size():
+		_apply_marker_color(project, indices, _palette[id].to_html(false))
+
+
+func _edit_marker_palette() -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "登録8色を編集"
+	var grid := GridContainer.new()
+	grid.columns = 2
+	var pickers: Array[ColorPickerButton] = []
+	for i in _palette.size():
+		var label := Label.new()
+		label.text = str(i + 1)
+		grid.add_child(label)
+		var picker := ColorPickerButton.new()
+		picker.edit_alpha = false
+		picker.color = _palette[i]
+		picker.custom_minimum_size.x = 180
+		grid.add_child(picker)
+		pickers.append(picker)
+	var reset := Button.new()
+	reset.text = "初期色に戻す"
+	grid.add_child(reset)
+	reset.pressed.connect(func():
+		for i in pickers.size():
+			pickers[i].color = MARKER_COLORS[i]
+	)
+	dialog.add_child(grid)
+	Global.control.add_child(dialog)
+	dialog.confirmed.connect(func():
+		var config := ConfigFile.new()
+		for i in pickers.size():
+			_palette[i] = Color.html(pickers[i].color.to_html(false))
+			config.set_value("colors", str(i), _palette[i])
+		config.save(PALETTE_PATH)
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+
+
+func _apply_marker_color(project: Project, indices: Array, custom_color: String) -> void:
+	var color := Color.TRANSPARENT if custom_color.is_empty() else Color.html(custom_color)
+	var changed: Array[BaseCel] = []
+	for coord in indices:
+		if coord[0] < 0 or coord[0] >= project.frames.size() or coord[1] < 0 or coord[1] >= project.layers.size():
+			continue
+		var target := project.frames[coord[0]].cels[coord[1]]
+		if target.ui_color != color:
+			changed.append(target)
+	if changed.is_empty():
+		return
+	project.undo_redo.create_action("Set Cel Color")
+	for target in changed:
+		project.undo_redo.add_do_property(target, "ui_color", color)
+		project.undo_redo.add_undo_property(target, "ui_color", target.ui_color)
+	project.undo_redo.add_do_method(Global.undo_or_redo.bind(false, -1, -1, project))
+	project.undo_redo.add_undo_method(Global.undo_or_redo.bind(true, -1, -1, project))
+	project.undo_redo.commit_action()
+
+
 func _same_marker_plan() -> Dictionary:
 	var project := Global.current_project
 	var sources := {}
 	var conflicts := {}
 	var clicked_key := ""
-	var clicked_marker := project.frames[frame].get_marker_color()
+	var clicked_marker := project.frames[frame].cels[layer].ui_color
 	if clicked_marker.a > 0 and cel is PixelCel:
 		clicked_key = "%s:%d" % [clicked_marker.to_html(false), layer]
 	for coord in _get_cel_indices():
@@ -486,7 +633,7 @@ func _same_marker_plan() -> Dictionary:
 		var l: int = coord[1]
 		if project.frames[f].cels[l] is not PixelCel:
 			continue
-		var marker := project.frames[f].get_marker_color()
+		var marker := project.frames[f].cels[l].ui_color
 		if marker.a == 0:
 			continue
 		var key := "%s:%d" % [marker.to_html(false), l]
@@ -500,11 +647,11 @@ func _same_marker_plan() -> Dictionary:
 	var copies := {}
 	for key in sources:
 		var source: Vector2i = sources[key]
-		var rgb := project.frames[source.x].get_marker_color().to_html(false)
+		var rgb := project.frames[source.x].cels[source.y].ui_color.to_html(false)
 		for f in project.frames.size():
 			if f == source.x:
 				continue
-			var marker := project.frames[f].get_marker_color()
+			var marker := project.frames[f].cels[source.y].ui_color
 			if marker.a > 0 and marker.to_html(false) == rgb:
 				if project.frames[f].cels[source.y] is PixelCel:
 					copies[Vector2i(f, source.y)] = source
@@ -718,6 +865,8 @@ static func _clone_cel_content(indices: Array, paste_offset := Vector2i.RIGHT) -
 			next_cel = project.frames[new_frame_layer[0]].cels[new_frame_layer[1]]
 		var old_content = next_cel.get_content()
 		var new_content = selected_cel.copy_content()
+		project.undo_redo.add_do_property(next_cel, "ui_color", selected_cel.ui_color)
+		project.undo_redo.add_undo_property(next_cel, "ui_color", next_cel.ui_color)
 		if next_cel.link_set == null or next_cel.link_set.is_empty():
 			project.undo_redo.add_do_method(next_cel.set_content.bind(new_content))
 			project.undo_redo.add_undo_method(next_cel.set_content.bind(old_content))
