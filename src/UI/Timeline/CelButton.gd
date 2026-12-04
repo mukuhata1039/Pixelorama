@@ -596,32 +596,62 @@ func _on_marker_color_chosen(id: int) -> void:
 func _edit_marker_palette() -> void:
 	var dialog := ConfirmationDialog.new()
 	dialog.title = "登録8色を編集"
-	var grid := GridContainer.new()
-	grid.columns = 2
-	var pickers: Array[ColorPickerButton] = []
-	for i in _palette.size():
-		var label := Label.new()
-		label.text = str(i + 1)
-		grid.add_child(label)
-		var picker := ColorPickerButton.new()
-		picker.edit_alpha = false
-		picker.color = _palette[i]
-		picker.custom_minimum_size.x = 180
-		grid.add_child(picker)
-		pickers.append(picker)
+	var layout := HBoxContainer.new()
+	layout.add_theme_constant_override("separation", 16)
+	var list := VBoxContainer.new()
+	layout.add_child(list)
+	var picker := ColorPicker.new()
+	picker.edit_alpha = false
+	layout.add_child(picker)
+	var colors: Array[Color] = _palette.duplicate()
+	var swatches: Array[ColorRect] = []
+	var buttons: Array[Button] = []
+	var active := [0]
+	var button_group := ButtonGroup.new()
+	for i in colors.size():
+		var row := HBoxContainer.new()
+		list.add_child(row)
+		var button := Button.new()
+		button.toggle_mode = true
+		button.button_group = button_group
+		button.custom_minimum_size = Vector2(110, 30)
+		button.text = "%d: #%s" % [i + 1, colors[i].to_html(false)]
+		row.add_child(button)
+		buttons.append(button)
+		var swatch := ColorRect.new()
+		swatch.custom_minimum_size = Vector2(68, 30)
+		swatch.color = colors[i]
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(swatch)
+		swatches.append(swatch)
+		button.pressed.connect(func():
+			active[0] = i
+			picker.color = colors[i]
+		)
+	buttons[0].set_pressed_no_signal(true)
+	picker.color = colors[0]
+	picker.color_changed.connect(func(color: Color):
+		var i: int = active[0]
+		colors[i] = Color.html(color.to_html(false))
+		swatches[i].color = colors[i]
+		buttons[i].text = "%d: #%s" % [i + 1, colors[i].to_html(false)]
+	)
 	var reset := Button.new()
 	reset.text = "初期色に戻す"
-	grid.add_child(reset)
+	list.add_child(reset)
 	reset.pressed.connect(func():
-		for i in pickers.size():
-			pickers[i].color = MARKER_COLORS[i]
+		for i in colors.size():
+			colors[i] = MARKER_COLORS[i]
+			swatches[i].color = colors[i]
+			buttons[i].text = "%d: #%s" % [i + 1, colors[i].to_html(false)]
+		picker.color = colors[active[0]]
 	)
-	dialog.add_child(grid)
+	dialog.add_child(layout)
 	Global.control.add_child(dialog)
 	dialog.confirmed.connect(func():
 		var config := ConfigFile.new()
-		for i in pickers.size():
-			_palette[i] = Color.html(pickers[i].color.to_html(false))
+		for i in colors.size():
+			_palette[i] = colors[i]
 			config.set_value("colors", str(i), _palette[i])
 		config.save(PALETTE_PATH)
 		dialog.queue_free()
