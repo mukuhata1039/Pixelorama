@@ -610,8 +610,6 @@ func _apply_marker_color(project: Project, indices: Array, custom_color: String)
 		if coord[0] < 0 or coord[0] >= project.frames.size() or coord[1] < 0 or coord[1] >= project.layers.size():
 			continue
 		var target := project.frames[coord[0]].cels[coord[1]]
-		if color.a > 0 and not _cel_has_drawing(target):
-			continue
 		if target.ui_color != color:
 			changed.append(target)
 	if changed.is_empty():
@@ -658,7 +656,7 @@ func _same_marker_plan() -> Dictionary:
 				continue
 			var marker := project.frames[f].cels[source.y].ui_color
 			if marker.a > 0 and marker.to_html(false) == rgb:
-				if project.frames[f].cels[source.y] is PixelCel and _cel_has_drawing(project.frames[f].cels[source.y]):
+				if project.frames[f].cels[source.y] is PixelCel:
 					copies[Vector2i(f, source.y)] = source
 	return {"copies": copies, "conflict": not conflicts.is_empty()}
 
@@ -907,7 +905,7 @@ static func _cel_has_drawing(target: BaseCel) -> bool:
 
 func _refresh_cel_color() -> void:
 	ui_color_rect.color = cel.ui_color
-	ui_color_rect.visible = cel.ui_color.a > 0 and _cel_has_drawing(cel)
+	ui_color_rect.visible = cel.ui_color.a > 0
 
 
 func _dim_checker() -> void:
