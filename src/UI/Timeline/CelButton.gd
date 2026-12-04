@@ -538,7 +538,7 @@ func _update_marker_menu_checks() -> void:
 
 func _on_marker_color_chosen(id: int) -> void:
 	var project := Global.current_project
-	var indices := _get_frame_indices()
+	var indices := _get_cel_indices()
 	if id == 10:
 		_edit_marker_palette()
 	elif id == 9:
