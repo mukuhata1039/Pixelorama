@@ -76,6 +76,27 @@ func _on_user_data_text_edit_text_changed() -> void:
 
 
 func _on_ui_color_picker_button_color_changed(color: Color) -> void:
-	for cel_index in cel_indices:
-		var cel := Global.current_project.frames[cel_index[0]].cels[cel_index[1]]
-		cel.ui_color = color
+	var project := Global.current_project
+	var targets: Array = []
+	var seen := {}
+	for coord in cel_indices:
+		var base_layer := project.layers[coord[1]]
+		var candidates: Array[BaseLayer] = [base_layer]
+		if base_layer is GroupLayer:
+			candidates = base_layer.get_children(true)
+		for candidate in candidates:
+			if candidate is GroupLayer:
+				continue
+			var key := Vector2i(coord[0], candidate.index)
+			if not seen.has(key):
+				seen[key] = true
+				targets.append(project.frames[key.x].cels[key.y])
+	if targets.is_empty():
+		return
+	project.undo_redo.create_action("Set Cel Color")
+	for target in targets:
+		project.undo_redo.add_do_property(target, "ui_color", color)
+		project.undo_redo.add_undo_property(target, "ui_color", target.ui_color)
+	project.undo_redo.add_do_method(Global.undo_or_redo.bind(false, -1, -1, project))
+	project.undo_redo.add_undo_method(Global.undo_or_redo.bind(true, -1, -1, project))
+	project.undo_redo.commit_action()

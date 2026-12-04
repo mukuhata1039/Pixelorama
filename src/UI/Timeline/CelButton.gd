@@ -525,11 +525,36 @@ func _ensure_marker_color_menu() -> void:
 	_marker_color_menu.add_item("登録8色を編集…", 10)
 
 
+## Expand group cells for color operations regardless of timeline collapse state.
+static func expand_color_targets(project: Project, indices: Array) -> Array:
+	var targets: Array = []
+	var seen := {}
+	for coord in indices:
+		var f: int = coord[0]
+		var l: int = coord[1]
+		if f < 0 or f >= project.frames.size() or l < 0 or l >= project.layers.size():
+			continue
+		var base_layer := project.layers[l]
+		var candidates: Array[BaseLayer] = [base_layer]
+		if base_layer is GroupLayer:
+			candidates = base_layer.get_children(true)
+		for candidate in candidates:
+			if candidate is GroupLayer:
+				continue
+			var key := Vector2i(f, candidate.index)
+			if not seen.has(key):
+				seen[key] = true
+				targets.append([key.x, key.y])
+	return targets
+
+
 func _update_marker_menu_checks() -> void:
-	var indices := _get_cel_indices()
+	var indices := expand_color_targets(Global.current_project, _get_cel_indices())
 	var project := Global.current_project
-	var current := project.frames[indices[0][0]].cels[indices[0][1]].ui_color
-	var mixed := false
+	var current := Color.TRANSPARENT
+	if not indices.is_empty():
+		current = project.frames[indices[0][0]].cels[indices[0][1]].ui_color
+	var mixed := indices.is_empty()
 	for coord in indices:
 		if project.frames[coord[0]].cels[coord[1]].ui_color.to_html() != current.to_html():
 			mixed = true
@@ -541,7 +566,7 @@ func _update_marker_menu_checks() -> void:
 
 func _on_marker_color_chosen(id: int) -> void:
 	var project := Global.current_project
-	var indices := _get_cel_indices()
+	var indices := expand_color_targets(project, _get_cel_indices())
 	if id == 10:
 		_edit_marker_palette()
 	elif id == 9:
@@ -549,7 +574,9 @@ func _on_marker_color_chosen(id: int) -> void:
 		dialog.title = "セルの色"
 		var picker := ColorPicker.new()
 		picker.edit_alpha = false
-		var current := cel.ui_color
+		var current := Color.TRANSPARENT
+		if not indices.is_empty():
+			current = project.frames[indices[0][0]].cels[indices[0][1]].ui_color
 		picker.color = current if current.a > 0 else Color.WHITE
 		dialog.add_child(picker)
 		Global.control.add_child(dialog)
@@ -905,7 +932,7 @@ static func _cel_has_drawing(target: BaseCel) -> bool:
 
 func _refresh_cel_color() -> void:
 	ui_color_rect.color = cel.ui_color
-	ui_color_rect.visible = cel.ui_color.a > 0
+	ui_color_rect.visible = cel is not GroupCel and cel.ui_color.a > 0
 
 
 func _dim_checker() -> void:
