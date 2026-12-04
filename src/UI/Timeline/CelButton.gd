@@ -43,13 +43,16 @@ func _ready() -> void:
 	_dim_checker()
 	cel.texture_changed.connect(_dim_checker)
 	z_index_indicator.visible = cel.z_index != 0
+	# Draw a readable color strip above the thumbnail, inside the selection border.
+	move_child(ui_color_rect, cel_texture.get_index())
+	ui_color_rect.anchor_bottom = 0.0
 	ui_color_rect.offset_left = 2
 	ui_color_rect.offset_top = 2
 	ui_color_rect.offset_right = -2
-	ui_color_rect.offset_bottom = -2
-	ui_color_rect.color = cel.ui_color
+	ui_color_rect.offset_bottom = 6
+	_refresh_cel_color()
 	cel.z_index_changed.connect(func(): z_index_indicator.visible = cel.z_index != 0)
-	cel.ui_color_changed.connect(func(): ui_color_rect.color = cel.ui_color)
+	cel.ui_color_changed.connect(_refresh_cel_color)
 	for selected in Global.current_project.selected_cels:
 		if selected[1] == layer and selected[0] == frame:
 			button_pressed = true
@@ -607,6 +610,8 @@ func _apply_marker_color(project: Project, indices: Array, custom_color: String)
 		if coord[0] < 0 or coord[0] >= project.frames.size() or coord[1] < 0 or coord[1] >= project.layers.size():
 			continue
 		var target := project.frames[coord[0]].cels[coord[1]]
+		if color.a > 0 and not _cel_has_drawing(target):
+			continue
 		if target.ui_color != color:
 			changed.append(target)
 	if changed.is_empty():
@@ -626,12 +631,12 @@ func _same_marker_plan() -> Dictionary:
 	var conflicts := {}
 	var clicked_key := ""
 	var clicked_marker := project.frames[frame].cels[layer].ui_color
-	if clicked_marker.a > 0 and cel is PixelCel:
+	if clicked_marker.a > 0 and cel is PixelCel and _cel_has_drawing(cel):
 		clicked_key = "%s:%d" % [clicked_marker.to_html(false), layer]
 	for coord in _get_cel_indices():
 		var f: int = coord[0]
 		var l: int = coord[1]
-		if project.frames[f].cels[l] is not PixelCel:
+		if project.frames[f].cels[l] is not PixelCel or not _cel_has_drawing(project.frames[f].cels[l]):
 			continue
 		var marker := project.frames[f].cels[l].ui_color
 		if marker.a == 0:
@@ -653,7 +658,7 @@ func _same_marker_plan() -> Dictionary:
 				continue
 			var marker := project.frames[f].cels[source.y].ui_color
 			if marker.a > 0 and marker.to_html(false) == rgb:
-				if project.frames[f].cels[source.y] is PixelCel:
+				if project.frames[f].cels[source.y] is PixelCel and _cel_has_drawing(project.frames[f].cels[source.y]):
 					copies[Vector2i(f, source.y)] = source
 	return {"copies": copies, "conflict": not conflicts.is_empty()}
 
@@ -893,7 +898,20 @@ func _delete_cel_content() -> void:
 	# implementation, including linked cels and Undo/Redo.
 	Global.animation_timeline.clear_cel_contents(_get_cel_indices())
 
+static func _cel_has_drawing(target: BaseCel) -> bool:
+	if target is GroupCel or target is AudioCel:
+		return false
+	var image := target.get_image()
+	return is_instance_valid(image) and not image.is_empty() and not image.is_invisible()
+
+
+func _refresh_cel_color() -> void:
+	ui_color_rect.color = cel.ui_color
+	ui_color_rect.visible = cel.ui_color.a > 0 and _cel_has_drawing(cel)
+
+
 func _dim_checker() -> void:
+	_refresh_cel_color()
 	var image := cel.get_image()
 	if image == null:
 		return

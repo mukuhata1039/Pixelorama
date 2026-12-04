@@ -546,12 +546,6 @@ func deserialize(dict: Dictionary, zip_reader: ZIPReader = null, file: FileAcces
 			var custom_marker := str(frame.get("custom_marker_color", ""))
 			if not custom_marker.is_empty() and Color.html_is_valid(custom_marker):
 				frame_class.custom_marker_color = Color.html(custom_marker).to_html(false)
-			# Migrate old frame markers once; preserve explicit existing cel colors.
-			var legacy_color := frame_class.get_marker_color()
-			if legacy_color.a > 0:
-				for loaded_cel in cels:
-					if loaded_cel is PixelCel and loaded_cel.ui_color.a == 0:
-						loaded_cel.ui_color = legacy_color
 			frame_class.marker_color = -1
 			frame_class.custom_marker_color = ""
 			_deserialize_metadata(frame_class, frame)
