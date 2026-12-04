@@ -4,14 +4,14 @@
 
 [node name="WriggleGeneratorDialog" type="ConfirmationDialog"]
 title = "触手うごめき生成"
-size = Vector2i(400, 260)
+size = Vector2i(400, 330)
 script = ExtResource("1")
 
 [node name="ContentScroll" type="ScrollContainer" parent="."]
 offset_left = 12.0
 offset_top = 10.0
 offset_right = 388.0
-offset_bottom = 200.0
+offset_bottom = 270.0
 horizontal_scroll_mode = 0
 
 [node name="Options" type="VBoxContainer" parent="ContentScroll"]
@@ -23,6 +23,24 @@ theme_override_constants/separation = 7
 layout_mode = 2
 text = "選択中のピクセルレイヤーだけを変形します。\n元のコマと他レイヤーは変更しません。"
 autowrap_mode = 3
+
+[node name="Generation" type="HBoxContainer" parent="ContentScroll/Options"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="ContentScroll/Options/Generation"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "生成方式"
+
+[node name="Mode" type="OptionButton" parent="ContentScroll/Options/Generation"]
+layout_mode = 2
+size_flags_horizontal = 3
+selected = 0
+item_count = 2
+popup/item_0/text = "蠢き（従来）"
+popup/item_0/id = 0
+popup/item_1/text = "微小差分（1px）"
+popup/item_1/id = 1
 
 [node name="Destination" type="HBoxContainer" parent="ContentScroll/Options"]
 layout_mode = 2

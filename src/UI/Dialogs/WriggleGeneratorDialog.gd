@@ -3,6 +3,7 @@ extends ConfirmationDialog
 ## Keep the source cel intact. Insert new frames or overwrite only the active layer
 ## in existing frames. Preserve linked source cels and support Undo/Redo.
 
+@onready var generation_mode := $ContentScroll/Options/Generation/Mode as OptionButton
 @onready var frame_count_input := $ContentScroll/Options/Frames/Count as SpinBox
 @onready var radius_input := $ContentScroll/Options/Radius/Radius as SpinBox
 @onready var destination_input := $ContentScroll/Options/Destination/Mode as OptionButton
@@ -11,6 +12,8 @@ extends ConfirmationDialog
 
 func _ready() -> void:
 	get_ok_button().text = "生成"
+	generation_mode.item_selected.connect(_on_generation_mode_selected)
+	_on_generation_mode_selected(generation_mode.selected)
 	about_to_popup.connect(_fit_dialog)
 	size_changed.connect(_sync_scroll_area)
 	confirmed.connect(_generate)
@@ -18,9 +21,13 @@ func _ready() -> void:
 
 
 ## Keep the Confirm/Cancel buttons at the bottom, outside the scroll area.
+func _on_generation_mode_selected(index: int) -> void:
+	$ContentScroll/Options/Radius.visible = index == 0
+
+
 func _fit_dialog() -> void:
 	var editor_height := Global.control.get_window().size.y
-	size = Vector2i(400, clampi(editor_height - 80, 150, 260))
+	size = Vector2i(400, clampi(editor_height - 80, 150, 330))
 	_sync_scroll_area()
 
 
@@ -75,8 +82,11 @@ func _generate() -> void:
 	if not painted:
 		Global.popup_error("選択セルには描画されたピクセルがありません。")
 		return
-	var distance_to_solid := _distance_field(solid, width, height, 1)
-	var distance_to_empty := _distance_field(solid, width, height, 0)
+	var distance_to_solid := PackedInt32Array()
+	var distance_to_empty := PackedInt32Array()
+	if generation_mode.selected == 0:
+		distance_to_solid = _distance_field(solid, width, height, 1)
+		distance_to_empty = _distance_field(solid, width, height, 0)
 	var selected: PackedByteArray
 	if project.has_selection:
 		selected.resize(width * height)
@@ -201,7 +211,6 @@ func _insert_new(
 	for frame_step in range(1, total_frames):
 		var copy := Frame.new()
 		copy.duration = first_frame.duration
-		copy.marker_color = first_frame.marker_color
 		for index in range(project.layers.size()):
 			var original_cel := first_frame.cels[index]
 			var copied_cel := original_cel.duplicate_cel()
@@ -291,6 +300,8 @@ func _render_frame(
 	total_frames: int,
 	radius: int
 ) -> Image:
+	if generation_mode.selected == 1:
+		return _render_micro_frame(source, selected, frame_step, total_frames)
 	var width := source.get_width()
 	var height := source.get_height()
 	var result := Image.create_empty(width, height, false, source.get_format())
@@ -318,6 +329,55 @@ func _render_frame(
 				var sampled_color := _nearest_painted_color(source, x, y, radius)
 				if sampled_color.a > 0.0:
 					result.set_pixel(x, y, sampled_color)
+	return result
+
+
+## Small, smoothly varying patches of one-pixel nearest-neighbor displacement.
+## Every frame samples the original, not the previous output. No new RGBA colors.
+func _render_micro_frame(
+	source: Image, selected: PackedByteArray, frame_step: int, total_frames: int
+) -> Image:
+	var width := source.get_width()
+	var height := source.get_height()
+	var result := Image.create_empty(width, height, false, source.get_format())
+	result.copy_from(source)
+	var angle := TAU * float(frame_step) / float(total_frames)
+	var bounds := source.get_used_rect().grow(1).intersection(Rect2i(0, 0, width, height))
+	for y in range(bounds.position.y, bounds.end.y):
+		for x in range(bounds.position.x, bounds.end.x):
+			if not selected.is_empty() and selected[y * width + x] == 0:
+				continue
+			var phase := sin(float(x) / 6.0) * 1.7 + cos(float(y) / 8.0) * 1.5
+			var dx := 0.5 * (sin(angle + phase) - sin(phase))
+			var dy := 0.5 * (cos(angle + phase + float(x) / 13.0) - cos(phase + float(x) / 13.0))
+			var offset := Vector2i.ZERO
+			# Only one cardinal step, and only near peaks of the smooth field.
+			if absf(dx) >= absf(dy) and absf(dx) > 0.80:
+				offset.x = 1 if dx > 0.0 else -1
+			elif absf(dy) > 0.80:
+				offset.y = 1 if dy > 0.0 else -1
+			else:
+				continue
+			var sample := Vector2i(x, y) + offset
+			if sample.x < 0 or sample.y < 0 or sample.x >= width or sample.y >= height:
+				continue
+			if not selected.is_empty() and selected[sample.y * width + sample.x] == 0:
+				continue
+			var original := source.get_pixel(x, y)
+			var replacement := source.get_pixelv(sample)
+			if original == replacement:
+				continue
+			# Preserve isolated pixels and thin silhouette features. Only move
+			# the outside boundary where a substantial painted area supports it.
+			if (original.a > 0.0) != (replacement.a > 0.0):
+				var neighbors := 0
+				for ny in range(maxi(0, y - 1), mini(height, y + 2)):
+					for nx in range(maxi(0, x - 1), mini(width, x + 2)):
+						if (nx != x or ny != y) and source.get_pixel(nx, ny).a > 0.0:
+							neighbors += 1
+				if neighbors < (5 if original.a > 0.0 else 3):
+					continue
+			result.set_pixel(x, y, replacement)
 	return result
 
 
