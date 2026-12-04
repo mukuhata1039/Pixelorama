@@ -490,16 +490,23 @@ func _on_PopupMenu_id_pressed(id: int) -> void:
 ## Other ambiguous groups are rejected before changing any cel.
 const PALETTE_PATH := "user://frame_marker_palette.cfg"
 static var _palette: Array[Color] = []
+static var _palette_loaded := false
+const MARKER_CLEAR_ID := 1000000
+const MARKER_CUSTOM_ID := 1000001
+const MARKER_EDIT_ID := 1000002
 
 
 func _load_marker_palette() -> void:
-	if not _palette.is_empty():
+	if _palette_loaded:
 		return
+	_palette_loaded = true
 	var config := ConfigFile.new()
 	config.load(PALETTE_PATH)
-	for i in MARKER_COLORS.size():
-		var value: Variant = config.get_value("colors", str(i), MARKER_COLORS[i])
-		_palette.append(value if value is Color else MARKER_COLORS[i])
+	var count := maxi(0, int(config.get_value("palette", "count", MARKER_COLORS.size())))
+	for i in count:
+		var fallback: Color = MARKER_COLORS[i % MARKER_COLORS.size()]
+		var value: Variant = config.get_value("colors", str(i), fallback)
+		_palette.append(value if value is Color else fallback)
 
 
 func _ensure_marker_color_menu() -> void:
@@ -519,10 +526,10 @@ func _ensure_marker_color_menu() -> void:
 			ImageTexture.create_from_image(image), "%d: #%s" % [i + 1, _palette[i].to_html(false)], i
 		)
 	_marker_color_menu.add_separator()
-	_marker_color_menu.add_radio_check_item("色を解除", 8)
-	_marker_color_menu.add_item("任意の色…", 9)
+	_marker_color_menu.add_radio_check_item("色を解除", MARKER_CLEAR_ID)
+	_marker_color_menu.add_item("任意の色…", MARKER_CUSTOM_ID)
 	_marker_color_menu.add_separator()
-	_marker_color_menu.add_item("登録8色を編集…", 10)
+	_marker_color_menu.add_item("登録色を編集…", MARKER_EDIT_ID)
 
 
 ## Expand group cells for color operations regardless of timeline collapse state.
@@ -561,15 +568,15 @@ func _update_marker_menu_checks() -> void:
 			break
 	for i in _palette.size():
 		_marker_color_menu.set_item_checked(i, not mixed and current.a > 0 and current.to_html(false) == _palette[i].to_html(false))
-	_marker_color_menu.set_item_checked(_marker_color_menu.get_item_index(8), not mixed and current.a == 0)
+	_marker_color_menu.set_item_checked(_marker_color_menu.get_item_index(MARKER_CLEAR_ID), not mixed and current.a == 0)
 
 
 func _on_marker_color_chosen(id: int) -> void:
 	var project := Global.current_project
 	var indices := expand_color_targets(project, _get_cel_indices())
-	if id == 10:
+	if id == MARKER_EDIT_ID:
 		_edit_marker_palette()
-	elif id == 9:
+	elif id == MARKER_CUSTOM_ID:
 		var dialog := ConfirmationDialog.new()
 		dialog.title = "セルの色"
 		var picker := ColorPicker.new()
@@ -587,7 +594,7 @@ func _on_marker_color_chosen(id: int) -> void:
 		)
 		dialog.canceled.connect(dialog.queue_free)
 		dialog.popup_centered()
-	elif id == 8:
+	elif id == MARKER_CLEAR_ID:
 		_apply_marker_color(project, indices, "")
 	elif id >= 0 and id < _palette.size():
 		_apply_marker_color(project, indices, _palette[id].to_html(false))
@@ -595,65 +602,111 @@ func _on_marker_color_chosen(id: int) -> void:
 
 func _edit_marker_palette() -> void:
 	var dialog := ConfirmationDialog.new()
-	dialog.title = "登録8色を編集"
+	dialog.title = "登録色を編集"
 	var layout := HBoxContainer.new()
 	layout.add_theme_constant_override("separation", 16)
+	var left := VBoxContainer.new()
+	layout.add_child(left)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(240, 300)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left.add_child(scroll)
 	var list := VBoxContainer.new()
-	layout.add_child(list)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var controls := HBoxContainer.new()
+	left.add_child(controls)
+	var add := Button.new()
+	add.text = "＋ 追加"
+	controls.add_child(add)
+	var remove := Button.new()
+	remove.text = "－ 削除"
+	controls.add_child(remove)
+	var reset := Button.new()
+	reset.text = "初期色に戻す"
+	left.add_child(reset)
 	var picker := ColorPicker.new()
 	picker.edit_alpha = false
 	layout.add_child(picker)
 	var colors: Array[Color] = _palette.duplicate()
 	var swatches: Array[ColorRect] = []
 	var buttons: Array[Button] = []
-	var active := [0]
-	var button_group := ButtonGroup.new()
-	for i in colors.size():
-		var row := HBoxContainer.new()
-		list.add_child(row)
-		var button := Button.new()
-		button.toggle_mode = true
-		button.button_group = button_group
-		button.custom_minimum_size = Vector2(110, 30)
-		button.text = "%d: #%s" % [i + 1, colors[i].to_html(false)]
-		row.add_child(button)
-		buttons.append(button)
-		var swatch := ColorRect.new()
-		swatch.custom_minimum_size = Vector2(68, 30)
-		swatch.color = colors[i]
-		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(swatch)
-		swatches.append(swatch)
-		button.pressed.connect(func():
-			active[0] = i
-			picker.color = colors[i]
-		)
-	buttons[0].set_pressed_no_signal(true)
-	picker.color = colors[0]
+	var active := [0 if not colors.is_empty() else -1]
+	var rebuild := func():
+		for child in list.get_children():
+			list.remove_child(child)
+			child.queue_free()
+		swatches.clear()
+		buttons.clear()
+		var button_group := ButtonGroup.new()
+		for i in colors.size():
+			var row := HBoxContainer.new()
+			list.add_child(row)
+			var button := Button.new()
+			button.toggle_mode = true
+			button.button_group = button_group
+			button.custom_minimum_size = Vector2(110, 30)
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			button.text = "%d: #%s" % [i + 1, colors[i].to_html(false)]
+			row.add_child(button)
+			buttons.append(button)
+			var swatch := ColorRect.new()
+			swatch.custom_minimum_size = Vector2(68, 30)
+			swatch.color = colors[i]
+			swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(swatch)
+			swatches.append(swatch)
+			button.pressed.connect(func():
+				active[0] = i
+				picker.color = colors[i]
+			)
+		var has_selection: bool = active[0] >= 0 and active[0] < colors.size()
+		remove.disabled = not has_selection
+		picker.visible = has_selection
+		if has_selection:
+			buttons[active[0]].set_pressed_no_signal(true)
+			picker.color = colors[active[0]]
+	rebuild.call()
 	picker.color_changed.connect(func(color: Color):
 		var i: int = active[0]
+		if i < 0 or i >= colors.size():
+			return
 		colors[i] = Color.html(color.to_html(false))
 		swatches[i].color = colors[i]
 		buttons[i].text = "%d: #%s" % [i + 1, colors[i].to_html(false)]
 	)
-	var reset := Button.new()
-	reset.text = "初期色に戻す"
-	list.add_child(reset)
+	add.pressed.connect(func():
+		colors.append(Color.WHITE)
+		active[0] = colors.size() - 1
+		rebuild.call()
+		scroll.ensure_control_visible.call_deferred(buttons[active[0]])
+	)
+	remove.pressed.connect(func():
+		var i: int = active[0]
+		if i < 0 or i >= colors.size():
+			return
+		colors.remove_at(i)
+		active[0] = mini(i, colors.size() - 1)
+		rebuild.call()
+	)
 	reset.pressed.connect(func():
-		for i in colors.size():
-			colors[i] = MARKER_COLORS[i]
-			swatches[i].color = colors[i]
-			buttons[i].text = "%d: #%s" % [i + 1, colors[i].to_html(false)]
-		picker.color = colors[active[0]]
+		colors.clear()
+		colors.assign(MARKER_COLORS)
+		active[0] = 0
+		rebuild.call()
 	)
 	dialog.add_child(layout)
 	Global.control.add_child(dialog)
 	dialog.confirmed.connect(func():
 		var config := ConfigFile.new()
+		config.set_value("palette", "count", colors.size())
 		for i in colors.size():
-			_palette[i] = colors[i]
-			config.set_value("colors", str(i), _palette[i])
-		config.save(PALETTE_PATH)
+			config.set_value("colors", str(i), colors[i])
+		if config.save(PALETTE_PATH) == OK:
+			_palette.assign(colors)
+		else:
+			Global.popup_error("登録色を保存できませんでした。")
 		dialog.queue_free()
 	)
 	dialog.canceled.connect(dialog.queue_free)
