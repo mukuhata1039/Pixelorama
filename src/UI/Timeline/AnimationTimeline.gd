@@ -26,6 +26,12 @@ const RANGE_OUTLINE_COLOR := Color("d1c275")
 ## Aseprite's range outline includes a row/column header only when the
 ## selection was started by clicking a layer/frame header.
 var range_selection_source := RangeSelectionSource.CELLS
+var _layer_clipboard: Array[Dictionary] = []
+var _layer_clipboard_frames := 0
+var _layer_clipboard_project_id := 0
+var _layer_clipboard_active := false
+var _layer_clipboard_format := Image.FORMAT_RGBA8
+var _layer_clipboard_indexed := false
 ## Blue guides follow the selected rows/columns for a cel-rectangle range.
 ## Header-originated row/column selection highlights only that axis and the
 ## current frame/layer on the other axis, as shown in Aseprite's timeline.
@@ -656,6 +662,15 @@ func _draw_highlight_cels(cel_coords: Array, offset: Vector2i) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and Global.can_draw:
+		var focus := get_viewport().gui_get_focus_owner()
+		if not (focus is LineEdit or focus is TextEdit or focus is SpinBox):
+			if event.is_action_pressed(&"copy", false, true) and try_copy_layers():
+				get_viewport().set_input_as_handled()
+				return
+			if event.is_action_pressed(&"paste", false, true) and try_paste_layers():
+				get_viewport().set_input_as_handled()
+				return
 	if event is InputEventKey and event.is_action_pressed(&"duplicate_selected_frames", false, true):
 		var focus := get_viewport().gui_get_focus_owner()
 		if not (focus is LineEdit or focus is TextEdit or focus is SpinBox):
@@ -1839,6 +1854,186 @@ func add_layer(layer: BaseLayer, project: Project) -> void:
 
 ## Layer indices increase upwards in the timeline. Inserting at the lowest
 ## selected index puts the entire copied block directly below the source block.
+## Snapshot complete pixel/group layers without retaining the source project.
+func try_copy_layers() -> bool:
+	if range_selection_source != RangeSelectionSource.LAYERS or not is_visible_in_tree():
+		_layer_clipboard_active = false
+		return false
+	var project := Global.current_project
+	if not is_instance_valid(project):
+		return false
+	var selected := PackedInt32Array()
+	for coord in project.selected_cels:
+		var l: int = coord[1]
+		if l >= 0 and l < project.layers.size() and not selected.has(l) and is_layer_header_range(l):
+			selected.append(l)
+	if selected.is_empty():
+		return false
+	var indices := selected.duplicate()
+	for l in selected:
+		for child in project.layers[l].get_children(true):
+			if not indices.has(child.index):
+				indices.append(child.index)
+	indices.sort()
+	for l in indices:
+		var layer := project.layers[l]
+		if not (layer is GroupLayer or (layer is PixelLayer and not layer is LayerTileMap)):
+			Global.popup_error("通常のピクセルレイヤーとグループのみコピーできます。")
+			return true
+	Global.transform_content_confirmed.emit()
+	var snapshot: Array[Dictionary] = []
+	for l in indices:
+		var layer := project.layers[l]
+		var data := layer.serialize().duplicate(true)
+		var parent_index := -1
+		if is_instance_valid(layer.parent):
+			parent_index = indices.find(layer.parent.index)
+		data["parent"] = -1
+		var links: Array = data.get("link_sets", [])
+		data.erase("link_sets")
+		var base := layer.get_previous_clipping_sibling()
+		if not is_instance_valid(base) or not indices.has(base.index):
+			data["clipping_mask"] = false
+			data["clipping_inherited"] = false
+		var cells: Array[Dictionary] = []
+		for frame in project.frames:
+			var cel := frame.cels[l]
+			cells.append({"properties": cel.serialize().duplicate(true), "content": cel.copy_content()})
+		snapshot.append({"group": layer is GroupLayer, "data": data, "parent": parent_index,
+			"links": links, "cells": cells, "ignore_onion": layer.ignore_onion})
+	_layer_clipboard = snapshot
+	_layer_clipboard_frames = project.frames.size()
+	_layer_clipboard_project_id = project.get_instance_id()
+	_layer_clipboard_format = project.get_image_format()
+	_layer_clipboard_indexed = project.is_indexed()
+	_layer_clipboard_active = true
+	return true
+
+
+func try_paste_layers() -> bool:
+	if _layer_clipboard.is_empty() or not is_visible_in_tree():
+		return false
+	if range_selection_source != RangeSelectionSource.LAYERS and not _layer_clipboard_active:
+		return false
+	var project := Global.current_project
+	if not is_instance_valid(project) or project.layers.is_empty():
+		return false
+	if project.is_indexed() != _layer_clipboard_indexed or project.get_image_format() != _layer_clipboard_format:
+		Global.popup_error("コピー元と貼り付け先のカラーモードを揃えてください。")
+		return true
+	if project.is_indexed() and project.get_instance_id() != _layer_clipboard_project_id:
+		Global.popup_error("インデックスカラーの別プロジェクトへの貼り付けは未対応です。")
+		return true
+	if _layer_clipboard_frames > project.frames.size():
+		var dialog := ConfirmationDialog.new()
+		dialog.title = "フレーム数が異なります"
+		dialog.dialog_text = "コピー元：%dコマ / 貼り付け先：%dコマ\n既存のフレーム数に合わせるか、不足分を追加してください。" % [_layer_clipboard_frames, project.frames.size()]
+		dialog.get_ok_button().text = "既存フレーム数に合わせる"
+		dialog.add_button("フレームを追加して全て貼り付け", true, "extend")
+		dialog.confirmed.connect(func():
+			if Global.current_project == project:
+				_paste_layer_snapshot(false)
+			dialog.queue_free()
+		)
+		dialog.custom_action.connect(func(action: StringName):
+			if action == &"extend" and Global.current_project == project:
+				_paste_layer_snapshot(true)
+			dialog.queue_free()
+		)
+		dialog.canceled.connect(dialog.queue_free)
+		Global.control.add_child(dialog)
+		dialog.popup_centered()
+	else:
+		_paste_layer_snapshot(false)
+	return true
+
+
+func _paste_layer_snapshot(extend_frames: bool) -> void:
+	var project := Global.current_project
+	Global.transform_content_confirmed.emit()
+	var anchor := project.layers[project.current_layer]
+	var insertion := anchor.index + 1
+	for coord in project.selected_cels:
+		var l: int = coord[1]
+		if l >= 0 and l < project.layers.size() and is_layer_header_range(l):
+			var candidate := project.layers[l]
+			if candidate.parent == anchor.parent:
+				insertion = maxi(insertion, l + 1)
+	var old_frame := project.current_frame
+	var old_layer := project.current_layer
+	var old_selection := project.selected_cels.duplicate(true)
+	var old_range_end := project.playback_range_end
+	var frame_count := maxi(project.frames.size(), _layer_clipboard_frames) if extend_frames else project.frames.size()
+	var clones: Array[BaseLayer] = []
+	var cels := []
+	for entry in _layer_clipboard:
+		var clone: BaseLayer
+		if entry["group"]:
+			clone = GroupLayer.new(project)
+		else:
+			clone = PixelLayer.new(project)
+		clone.deserialize(entry["data"].duplicate(true))
+		clone.ignore_onion = entry["ignore_onion"]
+		clones.append(clone)
+		var layer_cells: Array[BaseCel] = []
+		for f in frame_count:
+			var new_cel := clone.new_empty_cel()
+			if f < _layer_clipboard_frames:
+				var cell: Dictionary = entry["cells"][f]
+				new_cel.deserialize(cell["properties"].duplicate(true))
+				if new_cel is PixelCel:
+					var content: Array = cell["content"]
+					var image := ImageExtended.new()
+					image.copy_from_custom(content[0], project.is_indexed())
+					new_cel.set_content([image, content[1]])
+			layer_cells.append(new_cel)
+		for link in entry["links"]:
+			var members: Array[BaseCel] = []
+			for f in link["cels"]:
+				if f >= 0 and f < frame_count:
+					members.append(layer_cells[f])
+			if members.size() < 2:
+				continue
+			var link_set := {"cels": members, "hue": link["hue"]}
+			clone.cel_link_sets.append(link_set)
+			for member in members:
+				member.link_set = link_set
+				member.set_content(members[0].get_content(), members[0].image_texture)
+		cels.append(layer_cells)
+	for i in clones.size():
+		var parent_index: int = _layer_clipboard[i]["parent"]
+		clones[i].parent = clones[parent_index] if parent_index >= 0 else anchor.parent
+	var indices: PackedInt32Array = range(insertion, insertion + clones.size())
+	var extra_indices: PackedInt32Array = range(project.frames.size(), frame_count)
+	var extra_frames: Array[Frame] = []
+	for f in extra_indices:
+		var frame := Frame.new()
+		for layer in project.layers:
+			frame.cels.append(layer.new_empty_cel())
+		extra_frames.append(frame)
+	var copied_selection := []
+	for l in indices:
+		for f in frame_count:
+			copied_selection.append([f, l])
+	var undo := project.undo_redo
+	undo.create_action("Paste Layers")
+	if not extra_indices.is_empty():
+		undo.add_do_method(project.add_frames.bind(extra_frames, extra_indices))
+	undo.add_do_method(project.add_layers.bind(clones, indices, cels))
+	undo.add_do_property(project, "selected_cels", copied_selection)
+	undo.add_do_method(select_layer_range_source)
+	undo.add_do_method(project.change_cel.bind(old_frame, indices[-1]))
+	undo.add_do_method(Global.undo_or_redo.bind(false))
+	undo.add_undo_method(project.remove_layers.bind(indices))
+	if not extra_indices.is_empty():
+		undo.add_undo_method(project.remove_frames.bind(extra_indices))
+		undo.add_undo_property(project, "playback_range_end", old_range_end)
+	undo.add_undo_property(project, "selected_cels", old_selection)
+	undo.add_undo_method(project.change_cel.bind(old_frame, old_layer))
+	undo.add_undo_method(Global.undo_or_redo.bind(true))
+	undo.commit_action()
+
+
 func duplicate_selected_layers_below() -> void:
 	var project := Global.current_project
 	var selected := PackedInt32Array()
@@ -2310,6 +2505,7 @@ func _on_project_switched() -> void:
 ## Keep the enum internal: callers should not access a script enum through
 ## a scene instance, which Godot's type checker does not always allow.
 func select_cel_range_source() -> void:
+	_layer_clipboard_active = false
 	range_selection_source = RangeSelectionSource.CELLS
 
 
@@ -2318,6 +2514,7 @@ func select_layer_range_source() -> void:
 
 
 func select_frame_range_source() -> void:
+	_layer_clipboard_active = false
 	range_selection_source = RangeSelectionSource.FRAMES
 
 

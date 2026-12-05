@@ -827,11 +827,13 @@ func edit_menu_id_pressed(id: int) -> void:
 		Global.EditMenu.UNDO_HISTORY:
 			undo_history_dialog.popup_centered_clamped()
 		Global.EditMenu.COPY:
-			Global.canvas.selection.copy()
+			if not Global.animation_timeline.try_copy_layers():
+				Global.canvas.selection.copy()
 		Global.EditMenu.CUT:
 			Global.canvas.selection.cut()
 		Global.EditMenu.PASTE:
-			Global.canvas.selection.paste()
+			if not Global.animation_timeline.try_paste_layers():
+				Global.canvas.selection.paste()
 		Global.EditMenu.PASTE_IN_PLACE:
 			Global.canvas.selection.paste(true)
 		Global.EditMenu.PASTE_FROM_CLIPBOARD:
