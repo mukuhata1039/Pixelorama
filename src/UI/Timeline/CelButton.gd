@@ -1130,6 +1130,10 @@ func _refresh_cel_color() -> void:
 
 func _dim_checker() -> void:
 	_refresh_cel_color()
+	# Content replacement (including same-marker copy and linking) can replace
+	# the texture resource itself. Rebind the thumbnail on texture updates.
+	if cel is PixelCel:
+		cel_texture.texture = cel.image_texture
 	var image := cel.get_image()
 	if image == null:
 		return
