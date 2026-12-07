@@ -494,6 +494,7 @@ static var _palette_loaded := false
 const MARKER_CLEAR_ID := 1000000
 const MARKER_CUSTOM_ID := 1000001
 const MARKER_EDIT_ID := 1000002
+const MARKER_SEQUENCE_ID := 1000003
 
 
 func _load_marker_palette() -> void:
@@ -530,6 +531,8 @@ func _ensure_marker_color_menu() -> void:
 	_marker_color_menu.add_item("任意の色…", MARKER_CUSTOM_ID)
 	_marker_color_menu.add_separator()
 	_marker_color_menu.add_item("登録色を編集…", MARKER_EDIT_ID)
+	if not _horizontal_marker_indices().is_empty() and not _palette.is_empty():
+		_marker_color_menu.add_item("登録色を順番に割り当て", MARKER_SEQUENCE_ID)
 
 
 ## Expand group cells for color operations regardless of timeline collapse state.
@@ -574,7 +577,9 @@ func _update_marker_menu_checks() -> void:
 func _on_marker_color_chosen(id: int) -> void:
 	var project := Global.current_project
 	var indices := expand_color_targets(project, _get_cel_indices())
-	if id == MARKER_EDIT_ID:
+	if id == MARKER_SEQUENCE_ID:
+		_apply_marker_sequence(project)
+	elif id == MARKER_EDIT_ID:
 		_edit_marker_palette()
 	elif id == MARKER_CUSTOM_ID:
 		var dialog := ConfirmationDialog.new()
@@ -598,6 +603,38 @@ func _on_marker_color_chosen(id: int) -> void:
 		_apply_marker_color(project, indices, "")
 	elif id >= 0 and id < _palette.size():
 		_apply_marker_color(project, indices, _palette[id].to_html(false))
+
+
+func _horizontal_marker_indices() -> Array:
+	var indices := _get_cel_indices()
+	if indices.size() < 2:
+		return []
+	var row: int = indices[0][1]
+	for coord in indices:
+		if coord[1] != row:
+			return []
+	indices.sort_custom(_sort_cel_indices_by_frame)
+	return indices
+
+
+func _apply_marker_sequence(project: Project) -> void:
+	var indices := _horizontal_marker_indices()
+	var changes: Dictionary = {}
+	for i in mini(indices.size(), _palette.size()):
+		var color := Color.html(_palette[i].to_html(false))
+		for coord in expand_color_targets(project, [indices[i]]):
+			var target := project.frames[coord[0]].cels[coord[1]]
+			if target.ui_color != color:
+				changes[target] = color
+	if changes.is_empty():
+		return
+	project.undo_redo.create_action("Set Cel Color")
+	for target in changes:
+		project.undo_redo.add_do_property(target, "ui_color", changes[target])
+		project.undo_redo.add_undo_property(target, "ui_color", target.ui_color)
+	project.undo_redo.add_do_method(Global.undo_or_redo.bind(false, -1, -1, project))
+	project.undo_redo.add_undo_method(Global.undo_or_redo.bind(true, -1, -1, project))
+	project.undo_redo.commit_action()
 
 
 func _edit_marker_palette() -> void:
