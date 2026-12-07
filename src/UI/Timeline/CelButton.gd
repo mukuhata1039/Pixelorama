@@ -495,6 +495,9 @@ const MARKER_CLEAR_ID := 1000000
 const MARKER_CUSTOM_ID := 1000001
 const MARKER_EDIT_ID := 1000002
 const MARKER_SEQUENCE_ID := 1000003
+const MARKER_COPY_ID := 1000004
+const MARKER_PASTE_ID := 1000005
+static var _marker_clipboard: Dictionary = {}
 
 
 func _load_marker_palette() -> void:
@@ -533,6 +536,16 @@ func _ensure_marker_color_menu() -> void:
 	_marker_color_menu.add_item("登録色を編集…", MARKER_EDIT_ID)
 	if not _horizontal_marker_indices().is_empty() and not _palette.is_empty():
 		_marker_color_menu.add_item("登録色を順番に割り当て", MARKER_SEQUENCE_ID)
+	_marker_color_menu.add_separator()
+	_marker_color_menu.add_item("色をコピー", MARKER_COPY_ID)
+	_marker_color_menu.set_item_disabled(
+		_marker_color_menu.get_item_index(MARKER_COPY_ID),
+		expand_color_targets(Global.current_project, _get_cel_indices()).is_empty()
+	)
+	_marker_color_menu.add_item("色を貼り付け", MARKER_PASTE_ID)
+	_marker_color_menu.set_item_disabled(
+		_marker_color_menu.get_item_index(MARKER_PASTE_ID), _marker_clipboard.is_empty()
+	)
 
 
 ## Expand group cells for color operations regardless of timeline collapse state.
@@ -577,7 +590,11 @@ func _update_marker_menu_checks() -> void:
 func _on_marker_color_chosen(id: int) -> void:
 	var project := Global.current_project
 	var indices := expand_color_targets(project, _get_cel_indices())
-	if id == MARKER_SEQUENCE_ID:
+	if id == MARKER_COPY_ID:
+		_copy_marker_colors(project, indices)
+	elif id == MARKER_PASTE_ID:
+		_paste_marker_colors(project)
+	elif id == MARKER_SEQUENCE_ID:
 		_apply_marker_sequence(project)
 	elif id == MARKER_EDIT_ID:
 		_edit_marker_palette()
@@ -603,6 +620,62 @@ func _on_marker_color_chosen(id: int) -> void:
 		_apply_marker_color(project, indices, "")
 	elif id >= 0 and id < _palette.size():
 		_apply_marker_color(project, indices, _palette[id].to_html(false))
+
+
+## Timeline layers are displayed in descending index order.
+func _marker_origin(indices: Array) -> Vector2i:
+	var origin := Vector2i(indices[0][0], indices[0][1])
+	for coord in indices:
+		origin.x = mini(origin.x, coord[0])
+		origin.y = maxi(origin.y, coord[1])
+	return origin
+
+
+func _copy_marker_colors(project: Project, indices: Array) -> void:
+	if indices.is_empty():
+		return
+	var origin := _marker_origin(indices)
+	_marker_clipboard.clear()
+	for coord in indices:
+		var offset := Vector2i(coord[0], coord[1]) - origin
+		_marker_clipboard[offset] = project.frames[coord[0]].cels[coord[1]].ui_color
+
+
+func _paste_marker_colors(project: Project) -> void:
+	if _marker_clipboard.is_empty():
+		return
+	var selected := _get_cel_indices()
+	if selected.is_empty():
+		return
+	var targets := expand_color_targets(project, selected)
+	var origin := _marker_origin(targets if not targets.is_empty() else selected)
+	var changes: Dictionary = {}
+	if selected.size() == 1:
+		# A single cell anchors the entire copied pattern.
+		for offset: Vector2i in _marker_clipboard:
+			var pos := origin + offset
+			for coord in expand_color_targets(project, [[pos.x, pos.y]]):
+				var target := project.frames[coord[0]].cels[coord[1]]
+				if target.ui_color != _marker_clipboard[offset]:
+					changes[target] = _marker_clipboard[offset]
+	else:
+		# A multi-cell selection limits the paste to matching selected positions.
+		for coord in targets:
+			var offset := Vector2i(coord[0], coord[1]) - origin
+			if not _marker_clipboard.has(offset):
+				continue
+			var target := project.frames[coord[0]].cels[coord[1]]
+			if target.ui_color != _marker_clipboard[offset]:
+				changes[target] = _marker_clipboard[offset]
+	if changes.is_empty():
+		return
+	project.undo_redo.create_action("Set Cel Color")
+	for target in changes:
+		project.undo_redo.add_do_property(target, "ui_color", changes[target])
+		project.undo_redo.add_undo_property(target, "ui_color", target.ui_color)
+	project.undo_redo.add_do_method(Global.undo_or_redo.bind(false, -1, -1, project))
+	project.undo_redo.add_undo_method(Global.undo_or_redo.bind(true, -1, -1, project))
+	project.undo_redo.commit_action()
 
 
 func _horizontal_marker_indices() -> Array:
