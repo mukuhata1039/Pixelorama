@@ -1540,9 +1540,9 @@ func _on_LoopAnim_pressed() -> void:
 			Global.change_button_texturerect(texture_button, "loop_pingpong.png")
 			loop_animation_button.tooltip_text = "Ping-pong loop"
 		LoopType.PINGPONG:
-			animation_loop = LoopType.NO
-			Global.change_button_texturerect(texture_button, "loop_none.png")
-			loop_animation_button.tooltip_text = "No loop"
+			animation_loop = LoopType.CYCLE
+			Global.change_button_texturerect(texture_button, "loop.png")
+			loop_animation_button.tooltip_text = "Cycle loop"
 
 
 func _on_PlayForward_toggled(button_pressed: bool) -> void:
