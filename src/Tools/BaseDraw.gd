@@ -374,6 +374,8 @@ func draw_start(pos: Vector2i) -> void:
 
 func draw_tool(pos: Vector2i) -> void:
 	var project := Global.current_project
+	if not is_instance_valid(project) or not project.layers[project.current_layer].can_layer_get_drawn():
+		return
 	if project.has_selection:
 		project.selection_map.lock_selection_rect(project, true)
 	if Global.mirror_view:
@@ -585,6 +587,8 @@ func _draw_tool(pos: Vector2, draw_brush := true) -> PackedVector2Array:
 
 func draw_fill_gap(start: Vector2i, end: Vector2i) -> void:
 	var project := Global.current_project
+	if not is_instance_valid(project) or not project.layers[project.current_layer].can_layer_get_drawn():
+		return
 	if project.has_selection:
 		project.selection_map.lock_selection_rect(project, true)
 	if Global.mirror_view:
@@ -642,6 +646,8 @@ func _can_use_native_brush() -> bool:
 
 ## Keep the reasons visible in the diagnostics so disabled fast paths are debuggable.
 func _native_brush_skip_reason() -> String:
+	if not is_instance_valid(_stroke_project):
+		return "描画先なし"
 	if _brush.type not in [Brushes.PIXEL, Brushes.FILLED_CIRCLE, Brushes.DITHER]:
 		return "ペン種類"
 	if _brush_size_dynamics < 12:
