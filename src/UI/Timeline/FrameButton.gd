@@ -16,6 +16,7 @@ var _timing_original: Array[float] = []
 var _timing_start_x := 0.0
 var _timing_dragged := false
 var _timing_label: Label
+var _timing_target: Frame
 
 @onready var popup_menu: PopupMenu = $PopupMenu
 @onready var frame_properties := Global.control.find_child("FrameProperties") as ConfirmationDialog
@@ -58,9 +59,28 @@ func apply_compact_layout(enabled: bool) -> void:
 
 
 func _process(_delta: float) -> void:
+	if is_instance_valid(_timing_project) and (not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or _timing_project != Global.current_project):
+		_cancel_timing_drag()
 	var project := Global.current_project
 	if is_instance_valid(project) and frame >= 0 and frame < project.frames.size():
 		self_modulate.a = 0.45 if project.frames[frame].playback_ignored else 1.0
+
+
+func _cancel_timing_drag() -> void:
+	for i in _timing_frames.size():
+		_timing_frames[i].duration = _timing_original[i]
+	_timing_project = null
+	_timing_target = null
+	_timing_frames.clear()
+	_timing_original.clear()
+	if is_instance_valid(_timing_label):
+		_timing_label.queue_free()
+		_timing_label = null
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_timing_project):
+		_cancel_timing_drag()
 
 
 func _toggle_playback_ignored() -> void:
@@ -77,6 +97,7 @@ func _toggle_playback_ignored() -> void:
 
 func _begin_timing_drag() -> void:
 	_timing_project = Global.current_project
+	_timing_target = _timing_project.frames[frame]
 	_timing_start_x = get_global_mouse_position().x
 	_timing_dragged = false
 	_timing_frames.clear()
@@ -103,16 +124,20 @@ func _input(event: InputEvent) -> void:
 				_timing_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				_timing_label.z_index = 100
 				add_child(_timing_label)
-			_timing_label.text = "%.0f ms" % (_timing_project.frames[frame].get_duration_in_seconds(fps) * 1000.0)
+			_timing_label.text = "%.0f ms" % (_timing_target.get_duration_in_seconds(fps) * 1000.0)
 			_timing_label.position = Vector2(0, -24)
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
 		var project := _timing_project
 		_timing_project = null
 		if _timing_dragged:
+			var final_durations: Array[float] = []
+			for i in _timing_frames.size():
+				final_durations.append(_timing_frames[i].duration)
+				_timing_frames[i].duration = _timing_original[i]
 			project.undo_redo.create_action("Change Frame Duration")
 			for i in _timing_frames.size():
-				project.undo_redo.add_do_property(_timing_frames[i], "duration", _timing_frames[i].duration)
+				project.undo_redo.add_do_property(_timing_frames[i], "duration", final_durations[i])
 				project.undo_redo.add_undo_property(_timing_frames[i], "duration", _timing_original[i])
 			project.undo_redo.add_do_method(Global.undo_or_redo.bind(false))
 			project.undo_redo.add_undo_method(Global.undo_or_redo.bind(true))
@@ -125,6 +150,7 @@ func _input(event: InputEvent) -> void:
 			_open_context_menu()
 		_timing_frames.clear()
 		_timing_original.clear()
+		_timing_target = null
 		get_viewport().set_input_as_handled()
 
 
