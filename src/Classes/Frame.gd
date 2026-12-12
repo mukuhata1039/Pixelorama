@@ -4,6 +4,7 @@ extends RefCounted
 ## A frame is a collection of cels, for each layer.
 
 var cels: Array[BaseCel]  ## The array containing all of the frame's [BaseCel]s. One for each layer.
+var playback_ignored := false
 var duration := 1.0  ## The duration multiplier. This allows for individual frame timing.
 var user_data := ""  ## User defined data, set in the frame properties.
 ## Fixed frame-header marker palette. -1 means no marker.

@@ -323,6 +323,8 @@ func serialize() -> Dictionary:
 		var current_frame_data := {
 			"cels": cel_data, "duration": frame.duration, "metadata": _serialize_metadata(frame)
 		}
+		if frame.playback_ignored:
+			current_frame_data["playback_ignored"] = true
 		if not frame.user_data.is_empty():
 			current_frame_data["user_data"] = frame.user_data
 		frame_data.append(current_frame_data)
@@ -539,6 +541,7 @@ func deserialize(dict: Dictionary, zip_reader: ZIPReader = null, file: FileAcces
 				duration = dict.frame_duration[frame_i]
 
 			var frame_class := Frame.new(cels, duration)
+			frame_class.playback_ignored = bool(frame.get("playback_ignored", false))
 			frame_class.user_data = frame.get("user_data", "")
 			frame_class.marker_color = clampi(
 				int(frame.get("marker_color", -1)), -1, Frame.MARKER_COLOR_COUNT - 1

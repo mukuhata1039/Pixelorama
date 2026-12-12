@@ -10,6 +10,13 @@ const COMPACT_STYLEBOX_NAMES := [&"normal", &"hover", &"pressed"]
 var frame := 0
 const HEADER_DRAG_BORDER := 5.0
 var _drag_started_on_selected_border := false
+var _timing_project: Project
+var _timing_frames: Array[Frame] = []
+var _timing_original: Array[float] = []
+var _timing_start_x := 0.0
+var _timing_dragged := false
+var _timing_label: Label
+var _timing_target: Frame
 
 @onready var popup_menu: PopupMenu = $PopupMenu
 @onready var frame_properties := Global.control.find_child("FrameProperties") as ConfirmationDialog
@@ -24,6 +31,7 @@ func _ready() -> void:
 	custom_minimum_size.x = Global.animation_timeline.cel_size
 	text = str(frame + 1)
 	apply_compact_layout(Global.animation_timeline.compact_timeline)
+	button_mask = MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_MIDDLE
 	pressed.connect(_button_pressed)
 	# Insert before Center Frames using supported PopupMenu APIs.
 	popup_menu.remove_item(popup_menu.get_item_index(CENTER))
@@ -50,6 +58,102 @@ func apply_compact_layout(enabled: bool) -> void:
 		alignment = HORIZONTAL_ALIGNMENT_RIGHT if frame >= 99 else HORIZONTAL_ALIGNMENT_CENTER
 
 
+func _process(_delta: float) -> void:
+	if is_instance_valid(_timing_project) and (not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or _timing_project != Global.current_project):
+		_cancel_timing_drag()
+	var project := Global.current_project
+	if is_instance_valid(project) and frame >= 0 and frame < project.frames.size():
+		self_modulate.a = 0.45 if project.frames[frame].playback_ignored else 1.0
+
+
+func _cancel_timing_drag() -> void:
+	for i in _timing_frames.size():
+		_timing_frames[i].duration = _timing_original[i]
+	_timing_project = null
+	_timing_target = null
+	_timing_frames.clear()
+	_timing_original.clear()
+	if is_instance_valid(_timing_label):
+		_timing_label.queue_free()
+		_timing_label = null
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_timing_project):
+		_cancel_timing_drag()
+
+
+func _toggle_playback_ignored() -> void:
+	var project := Global.current_project
+	var target := project.frames[frame]
+	project.undo_redo.create_action("Toggle Frame Playback")
+	project.undo_redo.add_do_property(target, "playback_ignored", not target.playback_ignored)
+	project.undo_redo.add_undo_property(target, "playback_ignored", target.playback_ignored)
+	project.undo_redo.add_do_method(Global.undo_or_redo.bind(false))
+	project.undo_redo.add_undo_method(Global.undo_or_redo.bind(true))
+	project.undo_redo.commit_action()
+	_update_tooltip()
+
+
+func _begin_timing_drag() -> void:
+	_timing_project = Global.current_project
+	_timing_target = _timing_project.frames[frame]
+	_timing_start_x = get_global_mouse_position().x
+	_timing_dragged = false
+	_timing_frames.clear()
+	_timing_original.clear()
+	for index in _get_frame_indices():
+		var target := _timing_project.frames[index]
+		_timing_frames.append(target)
+		_timing_original.append(target.duration)
+
+
+func _input(event: InputEvent) -> void:
+	if not is_instance_valid(_timing_project):
+		return
+	if event is InputEventMouseMotion:
+		var dx := get_global_mouse_position().x - _timing_start_x
+		if absf(dx) >= 3.0:
+			_timing_dragged = true
+		if _timing_dragged:
+			var fps := _timing_project.fps
+			for i in _timing_frames.size():
+				_timing_frames[i].duration = maxf(0.01 * fps, _timing_original[i] + roundf(dx) * 0.01 * fps)
+			if not is_instance_valid(_timing_label):
+				_timing_label = Label.new()
+				_timing_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				_timing_label.z_index = 100
+				add_child(_timing_label)
+			_timing_label.text = "%.0f ms" % (_timing_target.get_duration_in_seconds(fps) * 1000.0)
+			_timing_label.position = Vector2(0, -24)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+		var project := _timing_project
+		_timing_project = null
+		if _timing_dragged:
+			var final_durations: Array[float] = []
+			for i in _timing_frames.size():
+				final_durations.append(_timing_frames[i].duration)
+				_timing_frames[i].duration = _timing_original[i]
+			project.undo_redo.create_action("Change Frame Duration")
+			for i in _timing_frames.size():
+				project.undo_redo.add_do_property(_timing_frames[i], "duration", final_durations[i])
+				project.undo_redo.add_undo_property(_timing_frames[i], "duration", _timing_original[i])
+			project.undo_redo.add_do_method(Global.undo_or_redo.bind(false))
+			project.undo_redo.add_undo_method(Global.undo_or_redo.bind(true))
+			project.undo_redo.commit_action()
+			if is_instance_valid(_timing_label):
+				_timing_label.queue_free()
+				_timing_label = null
+			_update_tooltip()
+		elif get_global_rect().has_point(get_global_mouse_position()):
+			_open_context_menu()
+		_timing_frames.clear()
+		_timing_original.clear()
+		_timing_target = null
+		get_viewport().set_input_as_handled()
+
+
 func _update_tooltip() -> void:
 	var frame_class := Global.current_project.frames[frame]
 	var duration := frame_class.duration
@@ -58,6 +162,8 @@ func _update_tooltip() -> void:
 	if "." in duration_str:  # If its a decimal value
 		duration_str = "%.2f" % duration_sec  # Up to 2 decimal places
 	tooltip_text = "%s: %sx (%s sec)" % [tr("Duration"), str(duration), duration_str]
+	if frame_class.playback_ignored:
+		tooltip_text += "\n再生・書き出し対象外"
 
 
 func _button_pressed() -> void:
@@ -86,27 +192,28 @@ func _button_pressed() -> void:
 
 		Global.current_project.change_cel(frame, -1)
 
-	elif Input.is_action_just_released("right_mouse"):
-		if Global.current_project.frames.size() == 1:
-			popup_menu.set_item_disabled(REMOVE, true)
-			popup_menu.set_item_disabled(MOVE_LEFT, true)
-			popup_menu.set_item_disabled(MOVE_RIGHT, true)
-			popup_menu.set_item_disabled(REVERSE, true)
-		else:
-			popup_menu.set_item_disabled(REMOVE, false)
-			popup_menu.set_item_disabled(REVERSE, _get_frame_indices().size() < 2)
-			if frame > 0:
-				popup_menu.set_item_disabled(MOVE_LEFT, false)
-			if frame < Global.current_project.frames.size() - 1:
-				popup_menu.set_item_disabled(MOVE_RIGHT, false)
-		popup_menu.set_item_text(REVERSE, "反転")
-		popup_menu.popup_on_parent(Rect2(get_global_mouse_position(), Vector2.ONE))
-		button_pressed = !button_pressed
 	elif Input.is_action_just_released("middle_mouse"):
 		button_pressed = !button_pressed
 		Global.animation_timeline.delete_frames(_get_frame_indices())
 	else:  # An example of this would be Space
 		button_pressed = !button_pressed
+
+
+func _open_context_menu() -> void:
+	if Global.current_project.frames.size() == 1:
+		popup_menu.set_item_disabled(REMOVE, true)
+		popup_menu.set_item_disabled(MOVE_LEFT, true)
+		popup_menu.set_item_disabled(MOVE_RIGHT, true)
+		popup_menu.set_item_disabled(REVERSE, true)
+	else:
+		popup_menu.set_item_disabled(REMOVE, false)
+		popup_menu.set_item_disabled(REVERSE, _get_frame_indices().size() < 2)
+		if frame > 0:
+			popup_menu.set_item_disabled(MOVE_LEFT, false)
+		if frame < Global.current_project.frames.size() - 1:
+			popup_menu.set_item_disabled(MOVE_RIGHT, false)
+	popup_menu.set_item_text(REVERSE, "反転")
+	popup_menu.popup_on_parent(Rect2(get_global_mouse_position(), Vector2.ONE))
 
 
 func _on_PopupMenu_id_pressed(id: int) -> void:
@@ -169,7 +276,17 @@ func _gui_input(event: InputEvent) -> void:
 		else:
 			Global.animation_timeline.call("_on_PreviousFrame_pressed")
 		return
+	if event.button_index == MOUSE_BUTTON_RIGHT:
+		if event.pressed:
+			_begin_timing_drag()
+		accept_event()
+		return
 	if event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if event.pressed and event.double_click:
+		_toggle_playback_ignored()
+		Global.animation_timeline.clear_drag_cel_range_preview()
+		accept_event()
 		return
 	if event.pressed:
 		_drag_started_on_selected_border = _is_drag_border(event.position)

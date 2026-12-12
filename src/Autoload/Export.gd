@@ -220,6 +220,9 @@ func process_spritesheet(project := Global.current_project) -> void:
 	processed_images.clear()
 	# Range of frames determined by tags
 	var frames := _calculate_frames(project)
+	if frames.is_empty():
+		project.export_profile.number_of_frames = 0
+		return
 	# Add additional repeated animation (Doing it here instead of _calculate_frames() to save
 	# compute power
 	var export_profile := project.export_profile
@@ -247,11 +250,18 @@ func process_spritesheet(project := Global.current_project) -> void:
 			spritesheet_columns = export_profile.number_of_frames
 		else:
 			var max_tag_size := 1
+			var tag_counts := {}
 			for tag in project.animation_tags:
 				tag_origins[tag] = 0
-				frames_without_tag -= tag.get_size()
-				if tag.get_size() > max_tag_size:
-					max_tag_size = tag.get_size()
+				tag_counts[tag] = 0
+			for frame in frames:
+				var frame_index := project.frames.find(frame)
+				for tag in project.animation_tags:
+					if tag.has_frame(frame_index):
+						tag_counts[tag] += 1
+						frames_without_tag -= 1
+						max_tag_size = maxi(max_tag_size, tag_counts[tag])
+						break
 			if frames_without_tag > max_tag_size:
 				max_tag_size = frames_without_tag
 			spritesheet_columns = max_tag_size
@@ -453,9 +463,10 @@ func _calculate_frames(project := Global.current_project) -> Array[Frame]:
 	else:  # All frames
 		frames = project.frames.duplicate()
 
+	frames = frames.filter(func(f: Frame) -> bool: return not f.playback_ignored)
 	if export_profile.direction == AnimationDirection.BACKWARDS:
 		frames.reverse()
-	elif export_profile.direction == AnimationDirection.PING_PONG:
+	elif export_profile.direction == AnimationDirection.PING_PONG and frames.size() > 1:
 		var inverted_frames := frames.duplicate()
 		inverted_frames.reverse()
 		inverted_frames.remove_at(0)
@@ -508,6 +519,8 @@ func _is_cel_selected(project: Project, frame: Frame, layer_index: int) -> bool:
 func export_processed_images(
 	ignore_overwrites: bool, export_dialog: ConfirmationDialog, project := Global.current_project
 ) -> bool:
+	if processed_images.is_empty():
+		return false
 	# Stop export if directory path or file name are not valid
 	var export_profile := project.export_profile
 	var dir_exists := DirAccess.dir_exists_absolute(export_profile.directory_path)
