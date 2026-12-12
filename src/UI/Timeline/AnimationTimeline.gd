@@ -1325,6 +1325,7 @@ func copy_frames(
 		copied_frames.append(new_frame)
 
 		new_frame.duration = src_frame.duration
+		new_frame.playback_ignored = src_frame.playback_ignored
 		new_frame.user_data = src_frame.user_data
 		for l in range(project.layers.size()):
 			if [f, l] in project.selected_cels:
@@ -1569,92 +1570,62 @@ func _playback_change_cel(frame_index: int, layer_index: int) -> void:
 	Global.current_project.change_cel(frame_index, layer_index)
 
 
+func _active_playback_frames(project: Project) -> Array[int]:
+	var result: Array[int] = []
+	for i in range(first_frame, mini(last_frame + 1, project.frames.size())):
+		if not project.frames[i].playback_ignored:
+			result.append(i)
+	return result
+
+
 func _on_AnimationTimer_timeout() -> void:
 	if benchmark_recording:
 		_benchmark_playback_ticks += 1
-	if first_frame == last_frame:
+	Global.transform_content_confirmed.emit()
+	var project := Global.current_project
+	if project.current_frame != animation_canon_frame:
+		calculate_start_end(project)
+	var active := _active_playback_frames(project)
+	if active.size() < 2:
 		play_forward.button_pressed = false
 		play_backwards.button_pressed = false
 		animation_timer.stop()
 		is_animation_running = false
 		Global.canvas.clear_playback_frame_cache()
+		animation_finished.emit()
 		return
-
-	Global.transform_content_confirmed.emit()
-	var project := Global.current_project
-	var fps := project.fps
-	# Recalculate start and end points if user deliberately changed the frame.
-	if project.current_frame != animation_canon_frame:
-		calculate_start_end(project)
-	if project.playback_range_enabled and (
-		project.current_frame < first_frame or project.current_frame > last_frame
-	):
-		project.selected_cels.clear()
-		_playback_change_cel(first_frame if animation_forward else last_frame, -1)
-		animation_canon_frame = project.current_frame
-		animation_timer.wait_time = project.frames[project.current_frame].get_duration_in_seconds(fps)
-		animation_timer.start()
-		return
+	var next := -1
 	if animation_forward:
-		if project.current_frame < last_frame:
-			project.selected_cels.clear()
-			_playback_change_cel(project.current_frame + 1, -1)
-			animation_timer.wait_time = (
-				project.frames[project.current_frame].get_duration_in_seconds(fps)
-			)
-			animation_timer.start()  # Change the frame, change the wait time and start a cycle
-		else:
-			match animation_loop:
-				LoopType.NO:
-					play_forward.button_pressed = false
-					play_backwards.button_pressed = false
-					animation_timer.stop()
-					animation_finished.emit()
-					is_animation_running = false
-					Global.canvas.clear_playback_frame_cache()
-				LoopType.CYCLE:
-					project.selected_cels.clear()
-					_playback_change_cel(first_frame, -1)
-					animation_timer.wait_time = (
-						project.frames[project.current_frame].get_duration_in_seconds(fps)
-					)
-					animation_looped.emit()
-					animation_timer.start()
-				LoopType.PINGPONG:
-					animation_forward = false
-					animation_looped.emit()
-					_on_AnimationTimer_timeout()
-
+		for i in active:
+			if i > project.current_frame:
+				next = i
+				break
 	else:
-		if project.current_frame > first_frame:
-			project.selected_cels.clear()
-			_playback_change_cel(project.current_frame - 1, -1)
-			animation_timer.wait_time = (
-				project.frames[project.current_frame].get_duration_in_seconds(fps)
-			)
-			animation_timer.start()
-		else:
-			match animation_loop:
-				LoopType.NO:
-					play_backwards.button_pressed = false
-					play_forward.button_pressed = false
-					animation_timer.stop()
-					animation_finished.emit()
-					is_animation_running = false
-					Global.canvas.clear_playback_frame_cache()
-				LoopType.CYCLE:
-					project.selected_cels.clear()
-					_playback_change_cel(last_frame, -1)
-					animation_timer.wait_time = (
-						project.frames[project.current_frame].get_duration_in_seconds(fps)
-					)
-					animation_looped.emit()
-					animation_timer.start()
-				LoopType.PINGPONG:
-					animation_forward = true
-					animation_looped.emit()
-					_on_AnimationTimer_timeout()
+		for j in range(active.size() - 1, -1, -1):
+			if active[j] < project.current_frame:
+				next = active[j]
+				break
+	if next == -1:
+		match animation_loop:
+			LoopType.NO:
+				play_forward.button_pressed = false
+				play_backwards.button_pressed = false
+				animation_timer.stop()
+				is_animation_running = false
+				Global.canvas.clear_playback_frame_cache()
+				animation_finished.emit()
+				return
+			LoopType.CYCLE:
+				next = active.front() if animation_forward else active.back()
+			LoopType.PINGPONG:
+				animation_forward = not animation_forward
+				next = active[1] if animation_forward else active[active.size() - 2]
+		animation_looped.emit()
+	project.selected_cels.clear()
+	_playback_change_cel(next, -1)
 	animation_canon_frame = project.current_frame
+	animation_timer.wait_time = project.frames[next].get_duration_in_seconds(project.fps)
+	animation_timer.start()
 
 
 func calculate_start_end(project: Project) -> void:
@@ -1679,7 +1650,8 @@ func play_animation(play: bool, forward_dir: bool) -> void:
 	var project := Global.current_project
 	calculate_start_end(project)
 
-	if play and first_frame == last_frame:
+	var active := _active_playback_frames(project)
+	if play and active.size() < 2:
 		if forward_dir:
 			play_forward.button_pressed = false
 		else:
@@ -1702,11 +1674,9 @@ func play_animation(play: bool, forward_dir: bool) -> void:
 		# edits, different frame ranges, or a different project.
 		Global.canvas.clear_playback_frame_cache()
 		# Starting outside a manual range must not play out-of-range frames.
-		if project.playback_range_enabled and (
-			project.current_frame < first_frame or project.current_frame > last_frame
-		):
+		if not active.has(project.current_frame):
 			project.selected_cels.clear()
-			project.change_cel(first_frame if forward_dir else last_frame, -1)
+			project.change_cel(active.front() if forward_dir else active.back(), -1)
 		animation_timer.set_one_shot(true)  # wait_time can't change correctly if it's playing
 		var frame := project.frames[project.current_frame]
 		animation_canon_frame = project.current_frame
