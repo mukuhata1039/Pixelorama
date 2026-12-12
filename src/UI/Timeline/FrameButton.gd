@@ -16,6 +16,8 @@ var _timing_original: Array[float] = []
 var _timing_start_x := 0.0
 var _timing_dragged := false
 var _timing_label: Label
+var _timing_overlay: CanvasLayer
+var _timing_panel: PanelContainer
 var _timing_target: Frame
 
 @onready var popup_menu: PopupMenu = $PopupMenu
@@ -73,9 +75,7 @@ func _cancel_timing_drag() -> void:
 	_timing_target = null
 	_timing_frames.clear()
 	_timing_original.clear()
-	if is_instance_valid(_timing_label):
-		_timing_label.queue_free()
-		_timing_label = null
+	_hide_timing_feedback()
 
 
 func _exit_tree() -> void:
@@ -119,13 +119,7 @@ func _input(event: InputEvent) -> void:
 			var fps := _timing_project.fps
 			for i in _timing_frames.size():
 				_timing_frames[i].duration = maxf(0.01 * fps, _timing_original[i] + roundf(dx) * 0.01 * fps)
-			if not is_instance_valid(_timing_label):
-				_timing_label = Label.new()
-				_timing_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				_timing_label.z_index = 100
-				add_child(_timing_label)
-			_timing_label.text = "%.0f ms" % (_timing_target.get_duration_in_seconds(fps) * 1000.0)
-			_timing_label.position = Vector2(0, -24)
+			_show_timing_feedback(fps)
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
 		var project := _timing_project
@@ -142,9 +136,7 @@ func _input(event: InputEvent) -> void:
 			project.undo_redo.add_do_method(Global.undo_or_redo.bind(false))
 			project.undo_redo.add_undo_method(Global.undo_or_redo.bind(true))
 			project.undo_redo.commit_action()
-			if is_instance_valid(_timing_label):
-				_timing_label.queue_free()
-				_timing_label = null
+			_hide_timing_feedback()
 			_update_tooltip()
 		elif get_global_rect().has_point(get_global_mouse_position()):
 			_open_context_menu()
@@ -152,6 +144,58 @@ func _input(event: InputEvent) -> void:
 		_timing_original.clear()
 		_timing_target = null
 		get_viewport().set_input_as_handled()
+
+
+## Draw above the timeline's clipping containers, in viewport coordinates.
+func _show_timing_feedback(fps: float) -> void:
+	if not is_instance_valid(_timing_overlay):
+		_timing_overlay = CanvasLayer.new()
+		_timing_overlay.layer = 100
+		add_child(_timing_overlay)
+		_timing_panel = PanelContainer.new()
+		_timing_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.09, 0.10, 0.13, 0.98)
+		style.border_color = Color(0.52, 0.72, 0.95)
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(5)
+		style.content_margin_left = 12
+		style.content_margin_right = 12
+		style.content_margin_top = 7
+		style.content_margin_bottom = 7
+		_timing_panel.add_theme_stylebox_override(&"panel", style)
+		_timing_overlay.add_child(_timing_panel)
+		_timing_label = Label.new()
+		_timing_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_timing_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_timing_label.add_theme_font_size_override(&"font_size", 20)
+		_timing_label.add_theme_color_override(&"font_color", Color.WHITE)
+		_timing_panel.add_child(_timing_label)
+	var multiplier := _timing_target.duration
+	var old_multiplier := _timing_original[_timing_frames.find(_timing_target)]
+	var header := "%.2fx  →  %.2fx" % [old_multiplier, multiplier]
+	if _timing_frames.size() > 1:
+		header += "  (%d frames)" % _timing_frames.size()
+	_timing_label.text = "%s\n%.0f ms" % [header, multiplier / fps * 1000.0]
+	_timing_panel.reset_size()
+	var panel_size := _timing_panel.get_combined_minimum_size()
+	var viewport_rect := get_viewport().get_visible_rect()
+	var mouse := get_viewport().get_mouse_position()
+	var pos := mouse + Vector2(16, -panel_size.y - 12)
+	if pos.y < viewport_rect.position.y + 4:
+		pos.y = mouse.y + 20
+	pos.x = clampf(pos.x, viewport_rect.position.x + 4, maxf(viewport_rect.position.x + 4, viewport_rect.end.x - panel_size.x - 4))
+	pos.y = clampf(pos.y, viewport_rect.position.y + 4, maxf(viewport_rect.position.y + 4, viewport_rect.end.y - panel_size.y - 4))
+	_timing_panel.position = pos
+
+
+func _hide_timing_feedback() -> void:
+	if is_instance_valid(_timing_overlay):
+		_timing_overlay.hide()
+		_timing_overlay.queue_free()
+	_timing_overlay = null
+	_timing_panel = null
+	_timing_label = null
 
 
 func _update_tooltip() -> void:
