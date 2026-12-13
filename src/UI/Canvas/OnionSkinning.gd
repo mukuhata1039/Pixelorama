@@ -10,6 +10,11 @@ var rate := Global.onion_skinning_past_rate
 @onready var canvas := get_parent() as Canvas
 
 
+func _ready() -> void:
+	Global.cel_switched.connect(queue_redraw)
+	Global.project_switched.connect(queue_redraw)
+
+
 func _draw() -> void:
 	var project := Global.current_project
 	if !Global.onion_skinning:
@@ -26,15 +31,28 @@ func _draw() -> void:
 		scale_tmp.x = -1
 	draw_set_transform(position_tmp, rotation, scale_tmp)
 
-	for i in range(1, rate + 1):
-		var change := project.current_frame
-		change += i if type == FUTURE else -i
-		if change == clampi(change, 0, project.frames.size() - 1):
-			var layer_i := 0
-			for cel in project.frames[change].cels:
-				var layer := project.layers[layer_i]
-				if layer.is_visible_in_hierarchy() and not layer.ignore_onion:
-					color.a = opacity / i
-					draw_texture(cel.image_texture, cel.offset, color)
-				layer_i += 1
+	# Count only non-ignored frames toward the requested number of ghosts.
+	var direction := 1 if type == FUTURE else -1
+	var change := project.current_frame + direction
+	var distance := 0
+	var layers_to_draw: Array[int] = []
+	if Global.onion_skinning_current_layer_only:
+		if project.current_layer >= 0 and project.current_layer < project.layers.size():
+			layers_to_draw.append(project.current_layer)
+	else:
+		for layer_index in project.layers.size():
+			layers_to_draw.append(layer_index)
+
+	while change >= 0 and change < project.frames.size() and distance < rate:
+		var previous_or_next := project.frames[change]
+		change += direction
+		if previous_or_next.playback_ignored:
+			continue
+		distance += 1
+		color.a = opacity / distance
+		for layer_index in layers_to_draw:
+			var layer := project.layers[layer_index]
+			if layer.is_visible_in_hierarchy() and not layer.ignore_onion:
+				var cel := previous_or_next.cels[layer_index]
+				draw_texture(cel.image_texture, cel.offset, color)
 	draw_set_transform(position, rotation, scale)

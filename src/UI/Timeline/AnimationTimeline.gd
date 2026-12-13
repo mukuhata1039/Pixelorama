@@ -215,6 +215,10 @@ func _ready() -> void:
 	%PastOnionSkinning.value = past_rate
 	%FutureOnionSkinning.value = future_rate
 	%BlueRedMode.button_pressed = blue_red
+	Global.onion_skinning_current_layer_only = bool(
+		Global.config_cache.get_value("timeline", "onion_current_layer_only", false)
+	)
+	%OnionCurrentLayerOnly.set_pressed_no_signal(Global.onion_skinning_current_layer_only)
 	%PastPlacement.select(0 if past_above else 1)
 	%FuturePlacement.select(0 if future_above else 1)
 	# Emit signals that were supposed to be emitted.
@@ -878,6 +882,8 @@ func reset_settings() -> void:
 	%PastOnionSkinning.value = 1
 	%FutureOnionSkinning.value = 1
 	%BlueRedMode.button_pressed = false
+	%OnionCurrentLayerOnly.set_pressed_no_signal(false)
+	_on_onion_current_layer_only_toggled(false)
 	%PastPlacement.select(0)
 	%FuturePlacement.select(0)
 	%PastPlacement.item_selected.emit(0)
@@ -1767,6 +1773,12 @@ func _on_FutureOnionSkinning_value_changed(value: float) -> void:
 	Global.onion_skinning_future_rate = int(value)
 	Global.config_cache.set_value("timeline", "future_rate", Global.onion_skinning_future_rate)
 	Global.canvas.queue_redraw()
+
+
+func _on_onion_current_layer_only_toggled(enabled: bool) -> void:
+	Global.onion_skinning_current_layer_only = enabled
+	Global.config_cache.set_value("timeline", "onion_current_layer_only", enabled)
+	Global.canvas.refresh_onion()
 
 
 func _on_BlueRedMode_toggled(button_pressed: bool) -> void:

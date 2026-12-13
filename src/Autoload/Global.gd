@@ -689,6 +689,7 @@ var snap_to_perspective_guides := false
 
 # Onion skinning options
 var onion_skinning := false  ## If [code]true[/code], onion skinning is enabled.
+var onion_skinning_current_layer_only := false
 var onion_skinning_past_rate := 1  ## Number of past frames shown when onion skinning is enabled.
 ## Number of future frames shown when onion skinning is enabled.
 var onion_skinning_future_rate := 1
