@@ -247,51 +247,21 @@ func _process(_delta: float) -> void:
 	var copy_modifier: bool = Global.is_ctrl_or_cmd_pressed() or Input.is_key_pressed(KEY_ALT)
 	var hovered: Control = get_viewport().gui_get_hovered_control()
 	if is_instance_valid(hovered) and is_ancestor_of(hovered):
-		if hovered.has_method("_is_drag_border") and hovered.has_method("_get_cel_indices"):
-			var coords := [int(hovered.get("frame")), int(hovered.get("layer"))]
-			var selected: bool = Global.current_project.selected_cels.has(coords)
+		var target: Control = hovered
+		while is_instance_valid(target) and target != self:
 			var desired_shape := Control.CURSOR_ARROW
-			# Shift starts an additive selection even on an old selected edge,
-			# so never advertise move/copy while Shift alone is held.
-			var shift_additive := (
-				Input.is_action_pressed(&"shift")
-				and not Global.is_ctrl_or_cmd_pressed()
-				and not Input.is_key_pressed(KEY_ALT)
-			)
-			if not shift_additive:
-				if selected and copy_modifier:
-					desired_shape = Control.CURSOR_CAN_DROP
-				elif selected and bool(
-					hovered.call("_is_drag_border", hovered.get_local_mouse_position())
-				):
-					desired_shape = Control.CURSOR_MOVE
-			if hovered.mouse_default_cursor_shape != desired_shape:
-				hovered.mouse_default_cursor_shape = desired_shape
+			if target.has_method("_timeline_drag_cursor"):
+				desired_shape = int(target.call("_timeline_drag_cursor", target.get_local_mouse_position()))
+			elif target is Button and target.has_method("_get_layer_indices") and target.has_method("_is_drag_border"):
+				if bool(target.call("_is_drag_border", target.get_local_mouse_position())):
+					desired_shape = Control.CURSOR_CAN_DROP if copy_modifier else Control.CURSOR_MOVE
+			else:
+				target = target.get_parent() as Control
+				continue
+			if target.mouse_default_cursor_shape != desired_shape:
+				target.mouse_default_cursor_shape = desired_shape
 				get_viewport().update_mouse_cursor_state()
-		else:
-			# Header labels can be hovered instead of their parent Button.
-			var header: Control = hovered
-			while is_instance_valid(header) and header != self:
-				if (
-					header is Button
-					and (
-						header.has_method("_get_layer_indices")
-						or header.has_method("_get_frame_indices")
-					)
-				):
-					var on_border: bool = header.call(
-						"_is_drag_border", header.get_local_mouse_position()
-					)
-					var header_shape := Control.CURSOR_ARROW
-					if on_border:
-						header_shape = (
-							Control.CURSOR_CAN_DROP if copy_modifier else Control.CURSOR_MOVE
-						)
-					if header.mouse_default_cursor_shape != header_shape:
-						header.mouse_default_cursor_shape = header_shape
-						get_viewport().update_mouse_cursor_state()
-					break
-				header = header.get_parent() as Control
+			break
 
 	var drag_data: Variant = null
 	if get_viewport().gui_is_dragging():
@@ -305,6 +275,16 @@ func _process(_delta: float) -> void:
 	var next_mode := -1
 	if dragging_timeline_content:
 		next_mode = 2 if copy_modifier else 1
+	elif drag_data is Array and not drag_data.is_empty() and drag_data[0] in ["CelRectangle", "FrameRange", "LayerRange"]:
+		next_mode = 0
+	# Modifier changes without mouse motion must also update the insertion line.
+	if drag_data is Array and not drag_data.is_empty() and drag_data[0] == "Frame":
+		var target: Control = hovered
+		while is_instance_valid(target) and target != self:
+			if target.has_method("_insertion_boundary"):
+				target.call("_can_drop_data", target.get_local_mouse_position(), drag_data)
+				break
+			target = target.get_parent() as Control
 	if is_instance_valid(Global.control) and Global.control.has_method(
 		"set_timeline_cel_drag_cursor"
 	):
@@ -566,6 +546,41 @@ func clear_highlight() -> void:
 				drag_highlight.draw.disconnect(callable)
 		await get_tree().process_frame
 		drag_highlight.queue_redraw()
+
+
+## Draw an opaque insertion bar, clipped horizontally to the visible timeline.
+func _show_insertion_bar(button: Control, before: bool, color: Color, full_column: bool) -> void:
+	_clear_drop_preview_draw_connections()
+	var rect := button.get_global_rect()
+	var x := rect.position.x if before else rect.end.x
+	var neighbor_index := button.get_index() + (-1 if before else 1)
+	if neighbor_index >= 0 and neighbor_index < button.get_parent().get_child_count():
+		var neighbor := button.get_parent().get_child(neighbor_index) as Control
+		if is_instance_valid(neighbor):
+			var neighbor_rect := neighbor.get_global_rect()
+			x = (x + (neighbor_rect.end.x if before else neighbor_rect.position.x)) * 0.5
+	var bottom := rect.end.y
+	if full_column:
+		bottom = maxf(bottom, timeline_scroll.get_global_rect().end.y)
+	var visible := frame_scroll_container.get_global_rect()
+	var left := maxf(x - 2.5, visible.position.x)
+	var right := minf(x + 2.5, visible.end.x)
+	if right <= left:
+		drag_highlight.hide()
+		return
+	drag_highlight.color = color
+	drag_highlight.global_position = Vector2(left, rect.position.y)
+	drag_highlight.size = Vector2(right - left, bottom - rect.position.y)
+	drag_highlight.show()
+	drag_highlight.queue_redraw()
+
+
+func show_frame_insertion(button: Control, before: bool, copying: bool) -> void:
+	_show_insertion_bar(button, before, Color("52d9ff") if copying else Color("ffd052"), true)
+
+
+func show_cel_insertion(button: Control, before: bool) -> void:
+	_show_insertion_bar(button, before, Color("ffd052"), false)
 
 
 ## Manages frame highlighting during drag and drop.

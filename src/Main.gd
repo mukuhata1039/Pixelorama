@@ -810,11 +810,13 @@ func set_timeline_cel_drag_cursor(mode: int) -> void:
 		return
 	_cel_drag_cursor_mode = mode
 	var name: StringName = &""
-	if mode == 1:
+	if mode == 0:
+		name = &"normal"
+	elif mode == 1:
 		name = &"move"
 	elif mode == 2:
 		name = &"copy"
-	for cursor_shape: int in [Input.CURSOR_ARROW, Input.CURSOR_MOVE, Input.CURSOR_DRAG]:
+	for cursor_shape: int in [Input.CURSOR_ARROW, Input.CURSOR_MOVE, Input.CURSOR_DRAG, Input.CURSOR_CAN_DROP]:
 		_apply_aseprite_cursor_shape(cursor_shape, name)
 	if _rotate_view_cursor_active:
 		Input.set_custom_mouse_cursor(

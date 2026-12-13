@@ -303,6 +303,12 @@ func _is_drag_border(local_pos: Vector2) -> bool:
 	)
 
 
+func _timeline_drag_cursor(local_pos: Vector2) -> int:
+	if not _is_drag_border(local_pos):
+		return Control.CURSOR_ARROW
+	return Control.CURSOR_CAN_DROP if Global.is_ctrl_or_cmd_pressed() or Input.is_key_pressed(KEY_ALT) else Control.CURSOR_MOVE
+
+
 func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton:
 		return
@@ -333,7 +339,7 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 		return
 	if event.pressed:
-		_drag_started_on_selected_border = _is_drag_border(event.position)
+		_drag_started_on_selected_border = _timeline_drag_cursor(event.position) != Control.CURSOR_ARROW
 		if not _drag_started_on_selected_border:
 			Global.animation_timeline.update_drag_header_range_preview(false, frame, frame)
 	elif not get_viewport().gui_is_dragging():
@@ -373,39 +379,32 @@ func _can_drop_data(pos: Vector2, data) -> bool:
 	if data[0] != "Frame":
 		Global.animation_timeline.drag_highlight.visible = false
 		return false
-	# Ensure that the target and its neighbors remain visible.
-	Global.animation_timeline.frame_scroll_container.ensure_control_visible(self)
-	var frame_container := get_parent()
-	if pos.x > size.x / 2.0 and get_index() + 1 < frame_container.get_child_count():
-		Global.animation_timeline.frame_scroll_container.ensure_control_visible(
-			frame_container.get_child(get_index() + 1)
-		)
-	if pos.x < size.x / 2.0 and get_index() - 1 >= 0:
-		Global.animation_timeline.frame_scroll_container.ensure_control_visible(
-			frame_container.get_child(get_index() - 1)
-		)
-
 	var is_copy := Global.is_ctrl_or_cmd_pressed() or Input.is_key_pressed(KEY_ALT)
 	var drop_frames: PackedInt32Array = data[1]
 	if drop_frames.is_empty():
-		Global.animation_timeline.drag_highlight.visible = false
+		Global.animation_timeline.drag_highlight.hide()
 		return false
-	# A copy may be dropped beside the original frame; a move may not.
-	if not is_copy and drop_frames.has(frame):
-		Global.animation_timeline.drag_highlight.visible = false
+	var boundary := _insertion_boundary(pos)
+	if not is_copy and _move_destination(drop_frames, boundary) == drop_frames:
+		Global.animation_timeline.drag_highlight.hide()
 		return false
-	var region: Rect2 = (
-		_get_region_rect(-0.125, 0.125)
-		if pos.x < size.x / 2.0
-		else _get_region_rect(0.875, 1.125)
-	)
-	Global.animation_timeline.drag_highlight.global_position = region.position
-	Global.animation_timeline.drag_highlight.size = region.size
-	Global.animation_timeline.drag_highlight.visible = true
+	Global.animation_timeline.show_frame_insertion(self, boundary == frame, is_copy)
 	return true
 
 
-func _drop_data(_pos: Vector2, data) -> void:
+## Both preview and drop use the same local midpoint and original-list boundary.
+func _insertion_boundary(pos: Vector2) -> int:
+	return frame if pos.x < size.x * 0.5 else frame + 1
+
+
+func _move_destination(indices: PackedInt32Array, boundary: int) -> PackedInt32Array:
+	var first := boundary
+	for index in indices:
+		if index < boundary:
+			first -= 1
+	return PackedInt32Array(range(first, first + indices.size()))
+
+func _drop_data(pos: Vector2, data) -> void:
 	if data[0] == "FrameRange":
 		Global.animation_timeline.commit_drag_header_range(false, int(data[1]), frame)
 		return
@@ -413,22 +412,16 @@ func _drop_data(_pos: Vector2, data) -> void:
 	var project := Global.current_project
 	# The frame header duplicates entire frames, including every layer's cel.
 	if Global.is_ctrl_or_cmd_pressed() or Input.is_key_pressed(KEY_ALT):
-		var insert_before := _get_region_rect(0, 0.5).has_point(get_global_mouse_position())
-		var insertion_index := frame if insert_before else frame + 1
+		var insertion_index := _insertion_boundary(pos)
 		Global.animation_timeline.drag_highlight.hide()
 		Global.animation_timeline.copy_frames(drop_frames, insertion_index, true, null, true)
 		return
 
+	Global.animation_timeline.drag_highlight.hide()
+	var to_frames := _move_destination(drop_frames, _insertion_boundary(pos))
+	if drop_frames == to_frames:
+		return
 	project.undo_redo.create_action("Change Frame Order")
-	var to_frame: int
-	if _get_region_rect(0, 0.5).has_point(get_global_mouse_position()):  # Left
-		to_frame = frame
-	else:  # Right
-		to_frame = frame + 1
-	for drop_frame in drop_frames:
-		if drop_frame < frame:
-			to_frame -= 1
-	var to_frames := PackedInt32Array(range(to_frame, to_frame + drop_frames.size()))
 	if drop_frames != to_frames:
 		# Code to RECALCULATE tags due to frame movement
 		var new_animation_tags := project.animation_tags.duplicate()

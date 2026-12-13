@@ -249,15 +249,7 @@ func _gui_input(event: InputEvent) -> void:
 			_range_drag_base_cels = (
 				Global.current_project.selected_cels.duplicate(true) if _range_drag_additive else []
 			)
-			_drag_started_on_selected_border = (
-				not _range_drag_additive
-				and Global.current_project.selected_cels.has([frame, layer])
-				and (
-					_is_drag_border(event.position)
-					or Global.is_ctrl_or_cmd_pressed()
-					or Input.is_key_pressed(KEY_ALT)
-				)
-			)
+			_drag_started_on_selected_border = _timeline_drag_cursor(event.position) != Control.CURSOR_ARROW
 			# Aseprite's handleRangeMouseDown highlights the first cel and
 			# its row/column immediately on mouse press, before the drag
 			# threshold is reached. Only the visual range changes here:
@@ -281,31 +273,17 @@ func _gui_input(event: InputEvent) -> void:
 				and not Global.animation_timeline.selection_drag_highlight.visible
 			):
 				Global.animation_timeline.clear_drag_cel_range_preview()
-	elif event is InputEventMouseMotion:
-		var shift_range_selection := (
-			Input.is_action_pressed(&"shift")
-			and not Global.is_ctrl_or_cmd_pressed()
-			and not Input.is_key_pressed(KEY_ALT)
-		)
-		var moving_selected_cels := (
-			not shift_range_selection
-			and Global.current_project.selected_cels.has([frame, layer])
-			and (
-				_is_drag_border(event.position)
-				or Global.is_ctrl_or_cmd_pressed()
-				or Input.is_key_pressed(KEY_ALT)
-			)
-		)
-		var copying_selected_cels := (
-			not shift_range_selection
-			and Global.current_project.selected_cels.has([frame, layer])
-			and (Global.is_ctrl_or_cmd_pressed() or Input.is_key_pressed(KEY_ALT))
-		)
-		mouse_default_cursor_shape = (
-			Control.CURSOR_CAN_DROP
-			if copying_selected_cels
-			else Control.CURSOR_MOVE if moving_selected_cels else Control.CURSOR_ARROW
-		)
+
+
+func _timeline_drag_cursor(local_pos: Vector2) -> int:
+	var copying := Global.is_ctrl_or_cmd_pressed() or Input.is_key_pressed(KEY_ALT)
+	if Input.is_action_pressed(&"shift") and not copying:
+		return Control.CURSOR_ARROW
+	if not Global.current_project.selected_cels.has([frame, layer]):
+		return Control.CURSOR_ARROW
+	if copying:
+		return Control.CURSOR_CAN_DROP
+	return Control.CURSOR_MOVE if _is_drag_border(local_pos) else Control.CURSOR_ARROW
 
 
 func _is_drag_border(local_pos: Vector2) -> bool:
@@ -1338,15 +1316,8 @@ func _can_drop_data(pos: Vector2, data) -> bool:
 			# Draw the target rectangles relative to this overlay.
 			region = Global.animation_timeline.frame_scroll_container.get_global_rect()
 		else:  # Move cels using the old insertion/reordering path
-			Global.animation_timeline.drag_highlight.color = Color(
-				0.0, 0.741176, 1.0, 0.501961
-			)
-			if _get_region_rect(0, 0.5).has_point(get_global_mouse_position()):  # Left
-				region = _get_region_rect(-0.125, 0.125)
-				region.position.x -= 2  # Container spacing
-			else:  # Right
-				region = _get_region_rect(0.875, 1.125)
-				region.position.x += 2  # Container spacing
+			Global.animation_timeline.show_cel_insertion(self, pos.x < size.x * 0.5)
+			return true
 		Global.animation_timeline.drag_highlight.global_position = region.position
 		Global.animation_timeline.drag_highlight.size = region.size
 		Global.animation_timeline.drag_highlight.visible = true
@@ -1356,7 +1327,7 @@ func _can_drop_data(pos: Vector2, data) -> bool:
 	return false
 
 
-func _drop_data(_pos: Vector2, data) -> void:
+func _drop_data(pos: Vector2, data) -> void:
 	if data[0] == "CelRectangle":
 		_select_cel_rectangle(
 			data[1], bool(data[2]) if data.size() > 2 else false,
@@ -1417,13 +1388,10 @@ func _drop_data(_pos: Vector2, data) -> void:
 			)
 		project.undo_redo.add_do_property(project, "selected_cels", swap_cel_positions)
 	else:  # Move cels
-		var to_frame: int
-		if _get_region_rect(0, 0.5).has_point(get_global_mouse_position()):  # Left
-			to_frame = frame
-		else:  # Right
-			to_frame = frame + 1
+		var boundary := frame if pos.x < size.x * 0.5 else frame + 1
+		var to_frame := boundary
 		for drop_frame in drop_frames:
-			if drop_frame < frame:
+			if drop_frame < boundary:
 				to_frame -= 1
 		var to_frames := range(to_frame, to_frame + drop_frames.size())
 		project.undo_redo.add_do_method(
