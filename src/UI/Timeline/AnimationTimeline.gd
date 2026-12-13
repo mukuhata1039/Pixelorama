@@ -1707,36 +1707,49 @@ func play_animation(play: bool, forward_dir: bool) -> void:
 	is_animation_running = play
 
 
-func _on_NextFrame_pressed() -> void:
-	Global.transform_content_confirmed.emit()
+## Manual navigation skips ignored frames across the whole timeline, independently
+## of playback ranges and tags. Direct selection remains unrestricted.
+func _step_visible_frame(direction: int) -> void:
 	var project := Global.current_project
+	var count := project.frames.size()
+	if count == 0:
+		return
+	for distance in range(1, count + 1):
+		var index := posmod(project.current_frame + distance * direction, count)
+		if not project.frames[index].playback_ignored:
+			_select_navigation_frame(index)
+			return
+
+
+func _select_navigation_frame(index: int) -> void:
+	var project := Global.current_project
+	Global.transform_content_confirmed.emit()
 	project.selected_cels.clear()
-	if project.current_frame < project.frames.size() - 1:
-		project.change_cel(project.current_frame + 1, -1)
-	else:
-		project.change_cel(0, -1)
+	project.change_cel(index, -1)
+
+
+func _on_NextFrame_pressed() -> void:
+	_step_visible_frame(1)
 
 
 func _on_PreviousFrame_pressed() -> void:
-	Global.transform_content_confirmed.emit()
-	var project := Global.current_project
-	project.selected_cels.clear()
-	if project.current_frame > 0:
-		project.change_cel(project.current_frame - 1, -1)
-	else:
-		project.change_cel(project.frames.size() - 1, -1)
+	_step_visible_frame(-1)
 
 
 func _on_LastFrame_pressed() -> void:
-	Global.transform_content_confirmed.emit()
-	Global.current_project.selected_cels.clear()
-	Global.current_project.change_cel(Global.current_project.frames.size() - 1, -1)
+	var project := Global.current_project
+	for index in range(project.frames.size() - 1, -1, -1):
+		if not project.frames[index].playback_ignored:
+			_select_navigation_frame(index)
+			return
 
 
 func _on_FirstFrame_pressed() -> void:
-	Global.transform_content_confirmed.emit()
-	Global.current_project.selected_cels.clear()
-	Global.current_project.change_cel(0, -1)
+	var project := Global.current_project
+	for index in project.frames.size():
+		if not project.frames[index].playback_ignored:
+			_select_navigation_frame(index)
+			return
 
 
 func _on_FPSValue_value_changed(value: float) -> void:
