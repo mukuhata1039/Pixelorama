@@ -245,6 +245,9 @@ func _ready() -> void:
 ## Select Aseprite move/copy cursors for timeline cels, layer headers and frame headers.
 ## The complete cursor skin is installed once, application-wide, by Main.gd.
 ## This script only changes the selected shape and active drag mode.
+var _previous_timeline_drag_mode := -1
+
+
 func _process(_delta: float) -> void:
 	if _benchmark_active:
 		_advance_animation_benchmark()
@@ -281,8 +284,11 @@ func _process(_delta: float) -> void:
 		next_mode = 2 if copy_modifier else 1
 	elif drag_data is Array and not drag_data.is_empty() and drag_data[0] in ["CelRectangle", "FrameRange", "LayerRange"]:
 		next_mode = 0
-	# Modifier changes without mouse motion must also update the insertion line.
-	if drag_data is Array and not drag_data.is_empty() and drag_data[0] == "Frame":
+	# Godot already evaluates drop targets on mouse motion. Only reevaluate
+	# here when the move/copy modifier changes while the pointer is stationary.
+	var drag_mode_changed := next_mode != _previous_timeline_drag_mode
+	_previous_timeline_drag_mode = next_mode
+	if drag_mode_changed and drag_data is Array and not drag_data.is_empty() and drag_data[0] == "Frame":
 		var target: Control = hovered
 		while is_instance_valid(target) and target != self:
 			if target.has_method("_insertion_boundary"):
@@ -572,9 +578,18 @@ func _show_insertion_bar(button: Control, before: bool, color: Color, full_colum
 	if right <= left:
 		drag_highlight.hide()
 		return
+	var line_position := Vector2(left, rect.position.y)
+	var line_size := Vector2(right - left, bottom - rect.position.y)
+	if (
+		drag_highlight.visible
+		and drag_highlight.color == color
+		and drag_highlight.global_position == line_position
+		and drag_highlight.size == line_size
+	):
+		return
 	drag_highlight.color = color
-	drag_highlight.global_position = Vector2(left, rect.position.y)
-	drag_highlight.size = Vector2(right - left, bottom - rect.position.y)
+	drag_highlight.global_position = line_position
+	drag_highlight.size = line_size
 	drag_highlight.show()
 	drag_highlight.queue_redraw()
 
