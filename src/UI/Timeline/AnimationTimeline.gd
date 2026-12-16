@@ -115,6 +115,9 @@ var global_layer_visibility := true
 var global_layer_lock := false
 var global_layer_expand := true
 var _layer_hand_dragging := false
+var _layer_hand_cursor_target: Control
+var _layer_hand_previous_cursor := Control.CURSOR_ARROW
+const LAYER_HAND_CURSOR := preload("res://assets/graphics/tools/cursors/pan.png")
 var _layer_hand_scroll_position := 0.0
 
 @onready var animation_timer := $AnimationTimer as Timer
@@ -257,7 +260,8 @@ func _process(_delta: float) -> void:
 		_advance_animation_benchmark()
 	var copy_modifier: bool = Global.is_ctrl_or_cmd_pressed() or Input.is_key_pressed(KEY_ALT)
 	var hovered: Control = get_viewport().gui_get_hovered_control()
-	if is_instance_valid(hovered) and is_ancestor_of(hovered):
+	var hand_cursor_active := _update_layer_hand_cursor(hovered)
+	if not hand_cursor_active and is_instance_valid(hovered) and is_ancestor_of(hovered):
 		var target: Control = hovered
 		while is_instance_valid(target) and target != self:
 			var desired_shape := Control.CURSOR_ARROW
@@ -491,6 +495,7 @@ func _benchmark_reduction(before: float, after: float) -> float:
 
 
 func _exit_tree() -> void:
+	_restore_layer_hand_cursor()
 	if is_instance_valid(Global.control) and Global.control.has_method(
 		"set_timeline_cel_drag_cursor"
 	):
@@ -699,6 +704,43 @@ func _draw_highlight_cels(cel_coords: Array, offset: Vector2i) -> void:
 				var cel_rect: Rect2i = cel_button.get_global_rect()
 				cel_rect.position -= Vector2i(drag_highlight.global_position)
 				drag_highlight.draw_rect(cel_rect, CEL_DROP_HIGHLIGHT_COLOR)
+
+
+## Use the existing canvas pan image for the hovered layer control only.
+func _update_layer_hand_cursor(hovered: Control) -> bool:
+	var area := layer_container.get_global_rect().intersection(timeline_scroll.get_global_rect())
+	var focus := get_viewport().gui_get_focus_owner()
+	var active := (
+		is_visible_in_tree() and Global.can_draw
+		and Input.is_key_pressed(KEY_SPACE)
+		and not Input.is_key_pressed(KEY_ALT)
+		and not Input.is_key_pressed(KEY_CTRL)
+		and not Input.is_key_pressed(KEY_SHIFT)
+		and not Input.is_key_pressed(KEY_META)
+		and not (focus is LineEdit or focus is TextEdit or focus is SpinBox)
+		and not get_viewport().gui_is_dragging()
+		and area.has_point(get_global_mouse_position())
+		and is_instance_valid(hovered) and is_ancestor_of(hovered)
+	)
+	if not active:
+		_restore_layer_hand_cursor()
+		return false
+	if _layer_hand_cursor_target != hovered:
+		_restore_layer_hand_cursor()
+		_layer_hand_cursor_target = hovered
+		_layer_hand_previous_cursor = hovered.mouse_default_cursor_shape
+		# Help is a dedicated shape not used by the timeline drag cursor skin.
+		Input.set_custom_mouse_cursor(LAYER_HAND_CURSOR, Input.CURSOR_HELP, Vector2(11, 11))
+		hovered.mouse_default_cursor_shape = Control.CURSOR_HELP
+		get_viewport().update_mouse_cursor_state()
+	return true
+
+
+func _restore_layer_hand_cursor() -> void:
+	if is_instance_valid(_layer_hand_cursor_target):
+		_layer_hand_cursor_target.mouse_default_cursor_shape = _layer_hand_previous_cursor
+		get_viewport().update_mouse_cursor_state()
+	_layer_hand_cursor_target = null
 
 
 ## Grab-scroll the layer list without starting layer selection or reordering.
