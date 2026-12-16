@@ -114,6 +114,8 @@ var future_above_canvas := true
 var global_layer_visibility := true
 var global_layer_lock := false
 var global_layer_expand := true
+var _layer_hand_dragging := false
+var _layer_hand_scroll_position := 0.0
 
 @onready var animation_timer := $AnimationTimer as Timer
 @onready var tag_spacer := %TagSpacer as Control
@@ -249,6 +251,8 @@ var _previous_timeline_drag_mode := -1
 
 
 func _process(_delta: float) -> void:
+	if _layer_hand_dragging and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_layer_hand_dragging = false
 	if _benchmark_active:
 		_advance_animation_benchmark()
 	var copy_modifier: bool = Global.is_ctrl_or_cmd_pressed() or Input.is_key_pressed(KEY_ALT)
@@ -530,6 +534,8 @@ func _draw_selection_drag_outline() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_layer_hand_dragging = false
 	if what == NOTIFICATION_DRAG_END:
 		drag_highlight.hide()
 		selection_drag_highlight.hide()
@@ -695,7 +701,48 @@ func _draw_highlight_cels(cel_coords: Array, offset: Vector2i) -> void:
 				drag_highlight.draw_rect(cel_rect, CEL_DROP_HIGHLIGHT_COLOR)
 
 
+## Grab-scroll the layer list without starting layer selection or reordering.
+func _handle_layer_hand_scroll(event: InputEvent) -> bool:
+	if _layer_hand_dragging:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if not event.pressed:
+				_layer_hand_dragging = false
+			return true
+		if event is InputEventMouseMotion:
+			if not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+				_layer_hand_dragging = false
+				return false
+			if Input.is_key_pressed(KEY_SPACE):
+				var bar := timeline_scroll.get_v_scroll_bar()
+				_layer_hand_scroll_position = clampf(
+					_layer_hand_scroll_position - event.relative.y,
+					bar.min_value, maxf(bar.min_value, bar.max_value - bar.page)
+				)
+				timeline_scroll.scroll_vertical = roundi(_layer_hand_scroll_position)
+			return true
+	if not is_visible_in_tree() or not Global.can_draw:
+		return false
+	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed):
+		return false
+	if not Input.is_key_pressed(KEY_SPACE) or event.ctrl_pressed or event.alt_pressed or event.shift_pressed or event.meta_pressed:
+		return false
+	if get_viewport().gui_is_dragging():
+		return false
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit or focus is SpinBox:
+		return false
+	var area := layer_container.get_global_rect().intersection(timeline_scroll.get_global_rect())
+	if not area.has_point(get_global_mouse_position()):
+		return false
+	_layer_hand_dragging = true
+	_layer_hand_scroll_position = float(timeline_scroll.scroll_vertical)
+	return true
+
+
 func _input(event: InputEvent) -> void:
+	if _handle_layer_hand_scroll(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and Global.can_draw:
 		var focus := get_viewport().gui_get_focus_owner()
 		if not (focus is LineEdit or focus is TextEdit or focus is SpinBox):
